@@ -1,6 +1,0 @@
-{
-  "name": "diorama",
-  "owner": { "name": "diorama" },
-  "metadata": { "description": "Diorama: a living picture of an agent's work." },
-  "plugins": [{ "name": "diorama", "source": "./", "description": "Opens a window that shows the plan, the work and how it all fits together." }]
-}
