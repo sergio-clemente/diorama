@@ -15,8 +15,11 @@ look: {
   name, corner: 0-28, pace: 0.5-3 (1 is normal, higher is calmer),
   palette: { surface, ink, muted, onSky, accent, part, states: { working, done, waiting, … } },   hex
   type: { display, body },      overpass hanken bricolage newsreader alegreya youngserif fell gaegu fredoka
-  node: station | card,  edge: transit | curve,  traveller: train | dot | none,
-  backdrop: [ layers, far to near ]
+  node: station (sign) | card (plain) | note (paper, held by a pin),
+  edge: transit (rails) | curve | thread (pin to pin, for note) | trail (footpath),
+  traveller: train | dot | none,
+  backdrop: [ layers, far to near ],
+  ground: { svg, at: { col, row }, size: { cols, rows } }
 }
 each backdrop layer names its kind:
 { kind: "sky", colors: [top … bottom] }
@@ -25,9 +28,12 @@ each backdrop layer names its kind:
 { kind: "water", color, height }
 { kind: "skyline", color, lit, height, seed }   its windows light up with progress
 { kind: "svg", svg: "<svg …>", x, y, width }     your own drawing; x, y, width are 0-1 of the window
+                                                 foot: true measures y up from the bottom edge
 ```
 Every layer takes `depth` (0 far and still, 1 moves with the map) and `opacity`.
 
+- `ground` is a drawing the plan stands on: an island, a floor plan, a workbench. It lies on the same grid as the steps (a cell is 244 by 176) and moves with them. Leave it plain where the signs go.
+- A step's `picture` takes the place of its mark: a small `<svg viewBox="0 0 138 100">`, standing on the bottom edge. It waits in grey and gains its colours when the work begins. Give one to every step or to none, all drawn by one hand: same line, same light, same few colours. Parts of a map or flow scene take a `picture` too (118 by 78).
 - `surface` holds text: panels, plates. `ink` is its text, `muted` its quiet text (both 4.5:1 on it). `onSky` is text straight on the backdrop (3:1 on every sky colour but the last).
 - `accent` is for the one thing to look at now. `part` colours the pictures inside scenes.
 - Backdrop colours sit close to each other. The plan is the loudest thing on the board.

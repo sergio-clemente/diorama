@@ -155,6 +155,10 @@ var str = (v, max = 400) => typeof v === "string" && v.trim() ? v.trim().slice(0
 var num = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
 var one = (v, from, or) => from.includes(v) ? v : or;
 var slug = (v) => str(v, 60)?.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || void 0;
+var drawing = (v, max) => {
+  if (typeof v !== "string" || v.length > max || !/^\s*<svg[\s>]/.test(v) || !v.includes("</svg>")) return void 0;
+  return /^\s*<svg[^>]*\sxmlns=/.test(v) ? v.trim() : v.trim().replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
+};
 var newId = (p) => `${p}-${Math.random().toString(36).slice(2, 8)}`;
 var DEFAULT_LOOK = {
   name: "Harbour morning",
@@ -243,20 +247,25 @@ function look(raw, was, issues) {
   };
   const kinds = ["sky", "stars", "sun", "clouds", "skyline", "hills", "water", "svg"];
   const backdrop = Array.isArray(raw.backdrop) ? list(raw.backdrop).filter((l) => {
-    const ok = kinds.includes(l.kind) && (l.kind !== "sky" || Array.isArray(l.colors) && l.colors.length > 0 && l.colors.every(isHex)) && (l.kind !== "svg" || typeof l.svg === "string" && l.svg.length < 2e5);
+    const ok = kinds.includes(l.kind) && (l.kind !== "sky" || Array.isArray(l.colors) && l.colors.length > 0 && l.colors.every(isHex)) && (l.kind !== "svg" || !!drawing(l.svg, 2e5));
     if (!ok) issues.push({ level: "fix", where: "look.backdrop", text: `A "${String(l.kind)}" layer was left out. Write each as { "kind": "sky", "colors": [...] } with hex colours.` });
     return ok;
-  }).slice(0, 10) : was.backdrop;
+  }).map((l) => l.kind === "svg" ? { ...l, svg: drawing(l.svg, 2e5) } : l).slice(0, 10) : was.backdrop;
+  const g = obj(raw.ground), gAt = obj(g.at), gSize = obj(g.size), land = drawing(g.svg, 2e5);
+  const placed = [gAt.col, gAt.row, gSize.cols, gSize.rows].map(num);
+  const ground = raw.ground === null ? void 0 : land && placed.every((v) => v !== void 0) ? { svg: land, at: { col: placed[0], row: placed[1] }, size: { cols: placed[2], rows: placed[3] } } : was.ground;
+  if (raw.ground && ground === was.ground) issues.push({ level: "fix", where: "look.ground", text: 'Write it as { svg: "<svg \u2026>", at: { col, row }, size: { cols, rows } }.' });
   return clean({
     name: str(raw.name, 60) ?? was.name,
     palette: clean({ surface: hex("surface"), ink: hex("ink"), muted: hex("muted"), onSky: hex("onSky"), accent: hex("accent"), part: isHex(p.part) ? p.part : was.palette.part, states: { ...was.palette.states, ...states } }),
     type: { display: font("display"), body: font("body") },
-    node: one(raw.node, ["station", "card"], was.node),
-    edge: one(raw.edge, ["transit", "curve"], was.edge),
+    node: one(raw.node, ["station", "card", "note"], was.node),
+    edge: one(raw.edge, ["transit", "curve", "thread", "trail"], was.edge),
     traveller: one(raw.traveller, ["train", "dot", "none"], was.traveller),
     corner: Math.min(28, Math.max(0, num(raw.corner) ?? was.corner)),
     pace: Math.min(3, Math.max(0.5, num(raw.pace) ?? was.pace ?? 1)),
-    backdrop
+    backdrop,
+    ground
   });
 }
 function checkBoard(b) {
@@ -270,7 +279,7 @@ function checkBoard(b) {
   need(muted, surface, 4.5, "look.palette.muted", "Quiet text on panels");
   const sky = b.look.backdrop.find((l) => l.kind === "sky");
   if (sky?.kind === "sky") for (const c of sky.colors.slice(0, -1)) need(onSky, c, 3, "look.palette.onSky", `Text on the sky colour ${c}`);
-  for (const [a, c] of overlaps(layoutNodes(b))) out.push({ level: "fix", where: `${a}, ${c}`, text: "These two sit on top of each other. Give one another `at`." });
+  for (const [a, c] of overlaps(layoutNodes(b), PLATE + 8, b.look.node === "note" || b.nodes.some((n2) => n2.picture) ? 150 : 118)) out.push({ level: "fix", where: `${a}, ${c}`, text: "These two sit on top of each other. Give one another `at`." });
   for (const n2 of b.nodes) {
     if (n2.title.length > 44) out.push({ level: "fix", where: n2.id, text: "The title is long for its plate. Keep it under 44 characters and move the rest to `text`." });
     if (n2.scene && !b.scenes[n2.scene]) out.push({ level: "hint", where: n2.id, text: `Its scene "${n2.scene}" has not arrived yet.` });
@@ -306,7 +315,8 @@ function applyBoard(b, raw, now) {
       issues.push({ level: "fix", where: String(r.id ?? "node"), text: "A node needs a title." });
       return null;
     }
-    const at = obj(r.at);
+    const at = obj(r.at), picture = drawing(r.picture, 4e4);
+    if (r.picture && !picture) issues.push({ level: "fix", where: String(r.id ?? title), text: "A picture is one `<svg \u2026>\u2026</svg>` under 40 KB." });
     return stamp(clean({
       ...was,
       id: r.id ?? was?.id ?? slug(title) ?? newId("step"),
@@ -315,6 +325,7 @@ function applyBoard(b, raw, now) {
       state: one(r.state, STATES, was?.state ?? "planned"),
       text: str(r.text, 700) ?? was?.text,
       track: slug(r.track) ?? was?.track,
+      picture: r.picture === null ? void 0 : picture ?? was?.picture,
       progress: num(r.progress) !== void 0 ? Math.min(1, Math.max(0, num(r.progress))) : was?.progress,
       now: str(r.now, 140) ?? was?.now,
       by: str(r.by, 50) ?? was?.by,
@@ -400,7 +411,7 @@ function readScene(raw) {
     case "flow": {
       const parts = list(raw.parts).slice(0, 40).flatMap((p) => {
         const pid = slug(p.id), t = str(p.title, 50), at = obj(p.at);
-        return pid && t ? [clean({ id: pid, title: t, kind: one(p.kind, PART_KINDS, "service"), text: str(p.text, 500), group: slug(p.group), scene: slug(p.scene), state: STATES.includes(p.state) ? p.state : void 0, at: num(at.col) !== void 0 && num(at.row) !== void 0 ? { col: num(at.col), row: num(at.row) } : void 0 })] : [];
+        return pid && t ? [clean({ id: pid, title: t, kind: one(p.kind, PART_KINDS, "service"), text: str(p.text, 500), group: slug(p.group), scene: slug(p.scene), picture: drawing(p.picture, 4e4), state: STATES.includes(p.state) ? p.state : void 0, at: num(at.col) !== void 0 && num(at.row) !== void 0 ? { col: num(at.col), row: num(at.row) } : void 0 })] : [];
       });
       if (!parts.length) return bad("A map needs `parts`, each with an `id` and a `title`.");
       const has = new Set(parts.map((p) => p.id));
@@ -437,7 +448,7 @@ function readScene(raw) {
     }
     case "timeline": {
       const bars = list(raw.bars).slice(0, 24).flatMap((x, i) => str(x.title) && num(x.start) !== void 0 && num(x.end) !== void 0 ? [clean({ id: slug(x.id) ?? `b${i + 1}`, title: str(x.title, 60), start: num(x.start), end: Math.max(num(x.start), num(x.end)), track: slug(x.track), text: str(x.text, 300) })] : []);
-      return bars.length ? { scene: { ...base, kind: "timeline", unit: str(raw.unit, 20), bars }, issues } : bad("A timeline needs `bars` with `title`, `start` and `end`.");
+      return bars.length ? { scene: { ...base, kind: "timeline", unit: str(raw.unit, 20), ...raw.clock === true ? { clock: true } : {}, bars }, issues } : bad("A timeline needs `bars` with `title`, `start` and `end`.");
     }
     case "mockup": {
       const kinds = ["bar", "title", "text", "button", "image", "input", "list", "map", "tabs", "row"];

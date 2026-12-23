@@ -30,8 +30,8 @@ export type BackdropLayer = { depth?: number; opacity?: number } & (
   | { kind: 'skyline'; color: string; lit?: string; height: number; seed?: number }
   | { kind: 'hills'; color: string; height: number; seed?: number }
   | { kind: 'water'; color: string; height: number }
-  /** The agent's own drawing: an `<svg>` document, drawn as a picture. */
-  | { kind: 'svg'; svg: string; x?: number; y?: number; width?: number }
+  /** The agent's own drawing: an `<svg>` document, drawn as a picture. With `foot`, `y` counts up from the bottom edge. */
+  | { kind: 'svg'; svg: string; x?: number; y?: number; width?: number; foot?: boolean }
 )
 
 export interface Look {
@@ -49,11 +49,15 @@ export interface Look {
     states?: Partial<Record<NodeState, string>>
   }
   type: { display: FontKey; body: FontKey }
-  node: 'station' | 'card'
-  edge: 'transit' | 'curve'
+  /** station: a sign under a mark. card: a plain plate. note: a paper card held by a pin. */
+  node: 'station' | 'card' | 'note'
+  /** thread runs from pin to pin; trail wanders like a footpath. */
+  edge: 'transit' | 'curve' | 'thread' | 'trail'
   traveller: 'train' | 'dot' | 'none'
   corner: number
   backdrop: BackdropLayer[]
+  /** A drawing the plan stands on. It lies on the same grid as the steps and moves with them. */
+  ground?: { svg: string; at: { col: number; row: number }; size: { cols: number; rows: number } }
   /** 1 is the normal pace; 1.5 is slower and calmer. */
   pace?: number
 }
@@ -68,6 +72,8 @@ export interface BoardNode {
   /** One or two sentences: what this is. */
   text?: string
   track?: string
+  /** The agent's own small drawing (an `<svg>`), in place of the usual mark. It is pale until the step begins. */
+  picture?: string
   /** 0 to 1, for a working step. */
   progress?: number
   /** What is happening right now, in a few words. */
@@ -121,6 +127,8 @@ export interface ScenePart {
   text?: string
   at?: { col: number; row: number }
   group?: string
+  /** The agent's own small drawing (an `<svg>`), in place of the kind's picture. */
+  picture?: string
   /** A scene inside this part. */
   scene?: string
   state?: NodeState
@@ -142,7 +150,7 @@ export type CompareScene = SceneBase & {
   before: { title: string; items: string[] }
   after: { title: string; items: string[] }
 }
-export type TimelineScene = SceneBase & { kind: 'timeline'; unit?: string; bars: { id: string; title: string; start: number; end: number; track?: string; text?: string }[] }
+export type TimelineScene = SceneBase & { kind: 'timeline'; unit?: string; /** The numbers are hours of a day: 13 reads 13:00, and 25 is one in the morning. */ clock?: boolean; bars: { id: string; title: string; start: number; end: number; track?: string; text?: string }[] }
 export interface MockBlock { kind: 'bar' | 'title' | 'text' | 'button' | 'image' | 'input' | 'list' | 'map' | 'tabs' | 'row'; label?: string; items?: string[]; id?: string; note?: string }
 export type MockupScene = SceneBase & { kind: 'mockup'; frame: 'phone' | 'browser'; blocks: MockBlock[] }
 export type ChartScene = SceneBase & { kind: 'chart'; chart: 'bar' | 'line'; unit?: string; labels: string[]; series: { name: string; values: number[]; color?: string }[] }

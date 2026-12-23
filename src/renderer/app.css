@@ -1,7 +1,7 @@
 :root { --out: cubic-bezier(.22, 1, .36, 1); --inout: cubic-bezier(.65, 0, .18, 1); }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; overflow: hidden; }
-body { -webkit-user-select: none; user-select: none; }
+body { font-synthesis-weight: none; -webkit-user-select: none; user-select: none; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
 button:disabled { cursor: default; }
 h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
@@ -96,6 +96,37 @@ svg.fill { left: -18%; width: 136%; height: 100%; }
 .far .plate small { opacity: 0; }
 .peek { position: absolute; left: 22px; top: -38px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); border: 2.5px solid var(--surface); transition: transform .16s var(--out); }
 
+.ground { position: absolute; max-width: none; pointer-events: none; user-select: none; }
+.lines.over { z-index: 3; }
+.thread .bed { stroke: color-mix(in srgb, var(--ink) 42%, transparent); stroke-width: 2.5; transform: translate(1px, 4px); opacity: .45; }
+.thread .rail { stroke: currentColor; stroke-width: 2.8; }
+.thread.ahead .rail { stroke-dasharray: 7 7; opacity: .85; } .thread.ahead .bed { opacity: 0; }
+.trail .bed { stroke: color-mix(in srgb, var(--ink) 40%, transparent); stroke-width: 17; opacity: .28; transform: translateY(2px); }
+.trail .rail { stroke: currentColor; stroke-width: 11; }
+.trail.ahead .bed { opacity: 0; } .trail.ahead .rail { stroke-width: 7; stroke-dasharray: 1 15; }
+
+/* A step's own drawing. It waits pale, and gains its colours when the step begins. */
+.mark.pictured { width: 138px; height: 100px; }
+.nodebutton:has(.pictured) { top: -70px; } .nodebutton:has(.pictured) .plate { margin-top: 0; }
+.picture { width: 138px; height: 100px; object-fit: contain; object-position: center bottom; transition: filter .9s var(--out), opacity .9s var(--out); }
+.node:is([data-state=planned], [data-state=skipped], [data-state=blocked]) .picture { filter: grayscale(1) contrast(.8) brightness(1.15); opacity: .62; }
+.badge { position: relative; place-self: end end; width: 28px; height: 28px; margin: 0 6px 5px 0; border-radius: 50%; display: grid; place-items: center; background: var(--state); color: var(--surface); border: 2.5px solid var(--surface); }
+.badge { z-index: 1; } .badge > * { grid-area: 1 / 1; } .badge .breath { width: 24px; height: 24px; border-color: var(--state); }
+.node:is([data-state=planned], [data-state=skipped]) .badge { background: var(--surface); color: var(--muted); border: 2px dashed var(--muted); }
+.partpic { width: 118px; height: 78px; object-fit: contain; }
+.node:has(.pictured) .peek { left: 46px; top: -66px; }
+
+/* Paper cards, each held by a pin */
+.nodes-note .nodebutton { left: -88px; top: -62px; width: 176px; min-height: 142px; padding-top: 8px; background: var(--surface); border-radius: calc(var(--corner) * .4); box-shadow: 0 1px 1px color-mix(in srgb, var(--ink) 22%, transparent), 0 9px 16px -9px color-mix(in srgb, var(--ink) 70%, transparent); transition: transform .18s var(--out); }
+.nodes-note .node:nth-of-type(3n) .nodebutton { rotate: -1.1deg; } .nodes-note .node:nth-of-type(3n + 1) .nodebutton { rotate: .8deg; }
+.nodes-note .nodebutton::before { content: ''; position: absolute; left: calc(50% - 7px); top: -7px; width: 14px; height: 14px; border-radius: 50%; background: var(--track); border: 2px solid color-mix(in srgb, var(--track) 60%, var(--ink)); box-shadow: 2px 4px 3px -1px color-mix(in srgb, var(--ink) 45%, transparent); z-index: 4; }
+.nodes-note .mark { height: 78px; } .nodes-note .picture { height: 76px; width: 130px; }
+.nodes-note .plate, .nodes-note .node[data-type=milestone] .plate { background: none; box-shadow: none; margin-top: 0; padding: 3px 10px 9px; color: var(--ink); }
+.nodes-note .node[data-type=milestone] .plate small { color: var(--muted); }
+.nodes-note .node[data-type=milestone] .nodebutton { outline: 2px solid var(--ink); outline-offset: -7px; }
+.nodes-note .node.selected .plate { outline: none; } .nodes-note .node.selected .nodebutton { outline: 3px solid var(--accent); outline-offset: 3px; }
+.nodes-note .badge { margin-bottom: 0; } .nodes-note .peek { left: 60px; top: -76px; z-index: 4; }
+
 /* Panels */
 .panel { background: var(--surface); color: var(--ink); border-radius: var(--corner); box-shadow: 0 16px 40px -18px color-mix(in srgb, var(--ink) 85%, transparent); }
 .panel h2 { font-family: var(--display); font-size: 22px; line-height: 1.2; font-weight: 700; text-wrap: balance; letter-spacing: -.01em; }
@@ -111,7 +142,7 @@ svg.fill { left: -18%; width: 136%; height: 100%; }
 
 .progress { position: absolute; left: 20px; bottom: 20px; width: 300px; padding: 16px 18px; z-index: 12; }
 .count { display: flex; justify-content: space-between; align-items: baseline; }
-.count b { font-family: var(--display); font-size: 17px; }
+.count b { font-size: 17px; }
 .meter { height: 7px; border-radius: 4px; margin: 9px 0 10px; background: color-mix(in srgb, var(--ink) 14%, var(--surface)); overflow: hidden; }
 .meter i { display: block; height: 100%; background: var(--state-done); transform-origin: 0 0; transition: transform .9s var(--out); }
 .progress li button { display: flex; gap: 10px; width: calc(100% + 16px); margin: 0 -8px; padding: 6px 8px; border-radius: 9px; transition: background-color .16s; }
@@ -174,9 +205,9 @@ svg.fill { left: -18%; width: 136%; height: 100%; }
 .idle { cursor: none; } .idle .strip { transform: translateY(130%); opacity: 0; } .idle .titlebar { opacity: 0; transition: opacity .3s; }
 
 /* Inside a step */
-.zone { position: absolute; border-radius: 26px; background: color-mix(in srgb, var(--surface) 17%, transparent); border: 2px solid color-mix(in srgb, var(--on-sky) 38%, transparent); } .zone span { position: absolute; left: 18px; top: -13px; padding: 1px 11px; border-radius: 8px; background: var(--on-sky); color: var(--ink); font-size: 14px; font-weight: 700; white-space: nowrap; }
+.zone { position: absolute; border-radius: 26px; background: color-mix(in srgb, var(--surface) 17%, transparent); border: 2px solid color-mix(in srgb, var(--on-sky) 38%, transparent); } .zone span { position: absolute; left: 18px; top: -13px; padding: 1px 11px; border-radius: 8px; background: var(--tag); color: var(--ink); font-size: 14px; font-weight: 700; white-space: nowrap; }
 .link { stroke: var(--on-sky); stroke-width: 4; opacity: .72; transition: opacity .3s; } .link.event { stroke-dasharray: 1 10; stroke-width: 5; } .link.data { stroke-width: 8; opacity: .45; } .link.dim { opacity: .2; } .link.on { opacity: 1; stroke: var(--accent); }
-.linklabel { position: absolute; transform: translate(-50%, -50%); font-size: 16px; line-height: 1.2; font-weight: 650; white-space: nowrap; color: var(--ink); background: var(--on-sky); padding: 2px 9px; border-radius: 7px; transition: opacity .3s; } .linklabel.dim { opacity: .25; }
+.linklabel { position: absolute; transform: translate(-50%, -50%); font-size: 16px; line-height: 1.2; font-weight: 650; white-space: nowrap; color: var(--ink); background: var(--tag); padding: 2px 9px; border-radius: 7px; transition: opacity .3s; } .linklabel.dim { opacity: .25; }
 .parcel { position: absolute; left: 0; top: 0; width: 24px; height: 17px; border-radius: 5px; background: var(--accent); border: 3px solid var(--surface); offset-rotate: 0deg; animation: parcel ease-in-out infinite backwards; } .parcel.event { width: 19px; height: 19px; border-radius: 50%; } .parcel.data { width: 16px; height: 16px; border-radius: 3px; }
 @keyframes parcel { 0% { offset-distance: 0%; opacity: 0; } 6% { opacity: 1; } 48% { offset-distance: 100%; opacity: 1; } 55%, 100% { offset-distance: 100%; opacity: 0; } }
 .part { position: absolute; width: 0; height: 0; transition: opacity .3s; } .part.dim { opacity: .34; }
@@ -184,7 +215,7 @@ svg.fill { left: -18%; width: 136%; height: 100%; }
 .parttitle { background: var(--surface); color: var(--ink); font-family: var(--display); font-weight: 700; font-size: 19px; line-height: 1.2; padding: 5px 13px; border-radius: calc(var(--corner) * .5); max-width: 218px; text-align: center; overflow: hidden; } .picked .parttitle { outline: 3px solid var(--accent); outline-offset: 2px; }
 .within { display: flex; align-items: center; gap: 4px; font-size: 15px; font-weight: 650; color: var(--on-sky); } .partstate { position: absolute; right: 34px; top: -4px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; color: var(--surface); border: 2px solid var(--surface); }
 .partstate, .leaf em { background: var(--state); }
-.framed { position: absolute; inset: 0; display: grid; grid-template-rows: minmax(0, 1fr); place-items: center; transition: padding .4s var(--inout); }
+.framed { position: absolute; inset: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; transition: padding .4s var(--inout); }
 .framed > * { max-height: 100%; }
 .sheet { width: 100%; max-width: 980px; background: var(--surface); color: var(--ink); border-radius: var(--corner); padding: 26px 30px; overflow: auto; box-shadow: 0 24px 60px -28px var(--ink); }
 
@@ -234,5 +265,8 @@ svg.fill { left: -18%; width: 136%; height: 100%; }
   .caption > *, .margin .note, .barrow i, .trace { animation-name: fadein; } @keyframes fadein { from { opacity: 0; } }
   .inspector, .shelf, .toast, .strip, .plate, .framed { transition: opacity .2s; }
 }
+
+/* A round, heavy face needs less weight and more air than the others. */
+[data-face=fredoka] :is(.caption h1, .panel h2, .plate b, .parttitle, .boardname) { font-weight: 600; letter-spacing: .002em; }
 
 .narrow .caption::before { content: ''; position: absolute; inset: -46px -44px -140px; z-index: -1; background: linear-gradient(transparent, color-mix(in srgb, var(--ink) 82%, transparent) 46px); }

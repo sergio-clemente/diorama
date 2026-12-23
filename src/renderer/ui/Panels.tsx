@@ -146,7 +146,7 @@ export function Strip({ items, at, onGo, playing, onPlay, extra }: { items: Stri
       <ol ref={line} data-wide={wide}>
         {items.map((s, i) => (
           <li key={s.id} style={{ '--track': s.color ?? 'var(--accent)' } as React.CSSProperties} data-past={i < at} data-first={i === 0}>
-            {s.chapter && s.chapter !== items[i - 1]?.chapter && <span className="chapter">{s.chapter}</span>}
+            {s.chapter && s.chapter !== items[i - 1]?.chapter && (wide || s.chapter === items[at]?.chapter) && <span className="chapter">{s.chapter}</span>}
             <button onClick={() => onGo(i)} aria-current={i === at ? 'step' : undefined} aria-label={s.title} title={wide ? undefined : s.title}><i /></button>
             {(wide || i === at) && <span className="stoptitle">{s.title}</span>}
           </li>

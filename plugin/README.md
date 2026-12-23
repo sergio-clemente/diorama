@@ -16,6 +16,8 @@ A living picture of what Claude is planning and doing. Type `/diorama` and a win
 
 In the window: drag to move, scroll to zoom, `1` overview, `2` presentation, `F` see everything, `Esc` back, `F11` full screen, `Ctrl+Shift+M` small window, `Ctrl+Shift+R` put the interface back to normal.
 
+Three example boards are on the shelf (the button at the top left): a software project as a night transit map, a study as a naturalist’s journal, and a festival as an island.
+
 You can ask Claude to change the window too: "put it on my second screen", "make it bigger", "hide the mini-map", "calmer colours".
 
 ## What it needs

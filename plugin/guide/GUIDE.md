@@ -18,6 +18,7 @@ The board is how the user sees the work: what the plan is, what is happening, wh
 - `state`: `planned`, `working`, `waiting` (for the user), `blocked`, `done`, `failed`, `skipped`. **Say `done` only after you checked it.** An agent that ends does not finish its step: you do, once you have looked at its work.
 - Titles are short and plain (under 44 characters), and say what is achieved: "Take a payment safely", not "PaymentService implementation". `text` is one or two sentences a newcomer understands.
 - `at: { col, row }` sets places by hand. Left out, the board places nodes by their edges. Place them yourself when the shape says something, such as two strands that meet in a milestone.
+- `picture` is your own small drawing for the step (see `look.md`). It is worth it when the subject has things to draw.
 - `edges` mean "leads to". `track` colours a strand of work; two to five tracks.
 
 ## The presentation

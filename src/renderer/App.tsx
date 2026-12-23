@@ -18,7 +18,7 @@ const STATE_COLORS = { planned: '#8E95B8', working: '#1F74D1', waiting: '#C26A00
 export function varsOf(look: Look): React.CSSProperties {
   const p = look.palette
   return {
-    '--surface': p.surface, '--ink': p.ink, '--muted': p.muted, '--on-sky': p.onSky, ...(luminance(p.onSky) < 0.3 ? { '--rest': p.surface, '--rest-line': p.muted } : { '--rest': `color-mix(in srgb, ${p.ink} 62%, transparent)`, '--rest-line': p.surface }), '--accent': p.accent, '--part': p.part ?? p.accent, '--on-accent': inkOn(p.accent, p.ink, p.surface), '--corner': `${look.corner}px`, '--pace': look.pace ?? 1,
+    '--surface': p.surface, '--ink': p.ink, '--muted': p.muted, '--on-sky': p.onSky, ...(luminance(p.onSky) < 0.3 ? { '--tag': p.surface, '--rest': p.surface, '--rest-line': p.muted } : { '--tag': p.onSky, '--rest': `color-mix(in srgb, ${p.ink} 62%, transparent)`, '--rest-line': p.surface }), '--accent': p.accent, '--part': p.part ?? p.accent, '--on-accent': inkOn(p.accent, p.ink, p.surface), '--corner': `${look.corner}px`, '--pace': look.pace ?? 1,
     '--display': `${FONTS[look.type.display]}, system-ui, sans-serif`, '--body': `${FONTS[look.type.body]}, system-ui, sans-serif`,
     ...Object.fromEntries(STATES.map(s => [`--state-${s}`, p.states?.[s] ?? STATE_COLORS[s]])),
   } as React.CSSProperties
@@ -210,7 +210,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
 
   return (
     <Words.Provider value={t}>
-      <div className={`app ${full && presenting && idle ? 'idle' : ''} ${narrow ? 'narrow' : ''}`} style={varsOf(look)} data-view={view} data-inside={!!scene} data-caption={!!caption?.title} data-look={look.node}>
+      <div className={`app ${full && presenting && idle ? 'idle' : ''} ${narrow ? 'narrow' : ''}`} style={varsOf(look)} data-view={view} data-inside={!!scene} data-caption={!!caption?.title} data-look={look.node} data-face={look.type.display}>
         <Backdrop layers={look.backdrop} cam={cam} progress={progress} />
         {(view === 'overview' || presenting) && <World board={board} cam={cam} selected={selected} highlight={presenting && current?.node && !scene ? [current.node, ...(current.frame ?? [])] : highlight} fade={!!scene} onSelect={id => { if (presenting) { const i = story.findIndex(s => s.node === id); if (i >= 0) goStop(i) } else select(id) }} onOpen={(id, from) => { const n = board.nodes.find(x => x.id === id); if (n?.scene) open({ scene: n.scene, from }) }} />}
         {view === 'timeline' && <TimelineView board={board} onSelect={select} />}

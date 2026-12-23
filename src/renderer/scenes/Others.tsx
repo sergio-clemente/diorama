@@ -1,3 +1,4 @@
+import { scale } from '../../shared/layout'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ChartScene, CompareScene, HandmadeScene, MockupScene, SceneStep, SequenceScene, TimelineScene, TreeItem, TreeScene } from '../../shared/types'
 import { Icon, PartPicture, STATE_ICON } from '../ui/icons'
@@ -58,11 +59,11 @@ export function Compare({ scene }: { scene: CompareScene }) {
 
 export function Bars({ scene, step }: { scene: TimelineScene; step: SceneStep | undefined }) {
   const min = Math.min(...scene.bars.map(b => b.start)), max = Math.max(...scene.bars.map(b => b.end)), span = Math.max(1, max - min)
-  const ticks = Array.from({ length: Math.min(12, Math.floor(span)) + 1 }, (_, i) => min + (span * i) / Math.min(12, Math.max(1, Math.floor(span))))
+  const ticks = scale(min, max, scene.clock)
   return (
     <div className="sheet bars" data-scroll>
       {scene.bars.map((b, i) => <div key={b.id} className={`barrow ${step?.focus?.length ? (step.focus.includes(b.id) ? 'lit' : 'dim') : ''}`} data-target={`${scene.id}:${b.id}`}><b data-fit>{b.title}</b><div className="lane"><i style={{ left: `${((b.start - min) / span) * 100}%`, width: `${Math.max(1.5, ((b.end - b.start) / span) * 100)}%`, animationDelay: `${i * 45}ms` }} title={b.text} /></div></div>)}
-      <div className="barrow axis"><b>{scene.unit}</b><div className="lane">{ticks.map(v => <span key={v} style={{ left: `${((v - min) / span) * 100}%` }}>{Math.round(v * 10) / 10}</span>)}</div></div>
+      <div className="barrow axis"><b>{scene.unit}</b><div className="lane">{ticks.map(v => <span key={v} style={{ left: `${((v - min) / span) * 100}%` }}>{scene.clock ? `${((v % 24) + 24) % 24}:00` : v}</span>)}</div></div>
     </div>
   )
 }

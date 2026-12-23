@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { COL, ROW, curve, layoutNodes, route, type Point } from '../../shared/layout'
+import { COL, ROW, curve, layoutNodes, route, thread, trail, type Point } from '../../shared/layout'
 import type { Board, BoardNode } from '../../shared/types'
 import { steer, type Box, type Camera } from '../camera'
 import { Icon, STATE_ICON, type IconName } from '../ui/icons'
@@ -15,6 +15,18 @@ export function boxOf(points: Point[]): Box {
 }
 
 const TYPE_ICON: Partial<Record<BoardNode['type'], IconName>> = { decision: 'fork', question: 'question', finding: 'spark', output: 'box', milestone: 'flag' }
+
+export const drawn = (svg: string) => `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
+
+/** A step with a drawing of its own: the drawing says what it is, the badge how it stands. */
+function Picture({ node, svg }: { node: BoardNode; svg: string }) {
+  return (
+    <span className="mark pictured" aria-hidden="true">
+      <img className="picture" alt="" draggable={false} src={drawn(svg)} />
+      <span className="badge">{node.state === 'working' && <i className="breath" />}<Icon name={node.state === 'planned' ? TYPE_ICON[node.type] ?? 'dot' : STATE_ICON[node.state]} size={16} /></span>
+    </span>
+  )
+}
 
 /** The mark of a node: its outline says what it is, its ring and icon say how it stands. */
 function Mark({ node }: { node: BoardNode }) {
@@ -53,7 +65,7 @@ export function World({ board, cam, selected, highlight, onSelect, onOpen, fade 
       const a = places.get(e.from), b = places.get(e.to)
       if (!a || !b) return []
       const others = all.filter(([id]) => id !== e.from && id !== e.to).map(([, p]) => p)
-      return [{ ...e, d: look.edge === 'transit' ? route(a, b, others) : curve(a, b) }]
+      return [{ ...e, d: look.edge === 'transit' ? route(a, b, others) : look.edge === 'thread' ? thread(a, b) : look.edge === 'trail' ? trail(a, b) : curve(a, b) }]
     })
   }, [board.edges, places, look.edge])
 
@@ -80,7 +92,8 @@ export function World({ board, cam, selected, highlight, onSelect, onOpen, fade 
   return (
     <div ref={host} className={`stagehost ${fade ? 'faded' : ''}`} aria-hidden={fade}>
       <div ref={world} className={`world nodes-${look.node}`}>
-        <svg className="lines" width="1" height="1">
+        {look.ground && <img className="ground" alt="" draggable={false} src={drawn(look.ground.svg)} style={{ left: look.ground.at.col * COL, top: look.ground.at.row * ROW, width: look.ground.size.cols * COL, height: look.ground.size.rows * ROW }} />}
+        <svg className={`lines ${look.edge === 'thread' ? 'over' : ''}`} width="1" height="1">
           {lines.map(e => {
             const to = byId.get(e.to)!, from = byId.get(e.from)!
             const past = from.state === 'done' && ['done', 'working', 'waiting', 'failed'].includes(to.state)
@@ -95,7 +108,7 @@ export function World({ board, cam, selected, highlight, onSelect, onOpen, fade 
           return (
             <div key={n.id} data-node={n.id} data-target={n.id} data-state={n.state} data-type={n.type} className={`node ${selected === n.id ? 'selected' : ''} ${lit ? (lit.has(n.id) ? 'lit' : 'dim') : ''}`} style={{ left: p.x, top: p.y, '--track': color(n.track) } as React.CSSProperties}>
               <button className="nodebutton" tabIndex={fade ? -1 : 0} aria-label={`${n.title}. ${t.states[n.state]}`} onClick={() => onSelect(n.id)} onDoubleClick={e => { if (n.scene && board.scenes[n.scene]) onOpen(n.id, { x: e.clientX, y: e.clientY }) }}>
-                <Mark node={n} />
+                {n.picture ? <Picture node={n} svg={n.picture} /> : <Mark node={n} />}
                 <span className="plate">
                   <b data-fit>{n.title}</b>
                   <small>{t.states[n.state]}{n.by && n.state === 'working' ? `, ${n.by}` : ''}</small>

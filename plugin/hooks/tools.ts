@@ -7,7 +7,7 @@ export const TOOLS = [
   {
     name: 'board', title: 'Draw the board',
     description: 'Creates or changes the Diorama board: its plan (nodes, edges, tracks), its look, its presentation (story) and notes. Send only what is new or different: items with a known `id` are merged, `{ id, remove: true }` deletes one. Main agent only. Read the Diorama guide first.',
-    inputSchema: { type: 'object', properties: { title: text('Short name of the work.'), goal: text('One sentence.'), look: { ...any, description: 'The look made for this task: see guide/look.md.' }, tracks: list('{ id, title, color }'), nodes: list('{ id, title, type, state, text, track, at: { col, row }, items, scene }'), edges: list('{ from, to, track, label }'), story: list('The presentation, in order: { id, title, say, chapter, node, scene, step, frame }. Replaces the old one.'), notes: list('{ id, on, kind: explain|tip|warning|why, text, more }'), views: { type: 'array', items: { type: 'string', enum: ['timeline', 'agents'] } } } },
+    inputSchema: { type: 'object', properties: { title: text('Short name of the work.'), goal: text('One sentence.'), look: { ...any, description: 'The look made for this task: see guide/look.md.' }, tracks: list('{ id, title, color }'), nodes: list('{ id, title, type, state, text, track, at: { col, row }, items, scene, picture: "<svg …>" }'), edges: list('{ from, to, track, label }'), story: list('The presentation, in order: { id, title, say, chapter, node, scene, step, frame }. Replaces the old one.'), notes: list('{ id, on, kind: explain|tip|warning|why, text, more }'), views: { type: 'array', items: { type: 'string', enum: ['timeline', 'agents'] } } } },
   },
   {
     name: 'update', title: 'Report progress', isConcurrencySafe: true,

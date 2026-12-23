@@ -14,7 +14,7 @@ for (const f of readdirSync('examples/src')) {
   let { board, issues } = m.applyBoard(m.newBoard(x.board.title, T, x.id), x.board, T)
   issues = issues.filter(i => i.level === 'fix')
   for (const s of [...x.scenes].reverse()) { const r = m.applyScene(board, s, T); board = r.board; issues.push(...r.issues.filter(i => i.level === 'fix')) }
-  board = { ...board, live: false, busy: false, isExample: true,
+  board = { ...board, updatedAt: T - (x.order ?? 9), live: false, busy: false, isExample: true,
     agents: x.people.map(({ from, to, ...p }) => ({ ...p, startedAt: min(from), endedAt: min(to ?? 0) })),
     nodes: board.nodes.map(n => { const t = x.times[n.id]; const { startedAt, endedAt, ...rest } = n; return { ...rest, ...(t ? { startedAt: min(t[0]), ...(t[1] !== undefined ? { endedAt: min(t[1]) } : {}) } : {}) } }) }
   for (const i of issues) { bad++; console.error(`${f}: ${i.where}: ${i.text}`) }

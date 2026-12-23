@@ -103,6 +103,33 @@ export const curve = (a: Point, b: Point): string => {
   return `M${a.x} ${a.y} C${a.x + dx} ${a.y} ${b.x - dx} ${b.y} ${b.x} ${b.y}`
 }
 
+/** How far above a step's middle its pin sits. */
+/** Round numbers along a line of time, at most ten: whole steps of 1, 2 or 5, or hours that divide a day. */
+export function scale(min: number, max: number, clock?: boolean): number[] {
+  const span = Math.max(1, max - min)
+  const steps = clock ? [1, 2, 3, 6, 12, 24] : [1, 2, 5].flatMap(k => [k, k * 10, k * 100, k * 1000, k * 1e4]).sort((a, b) => a - b)
+  const step = steps.find(s => span / s <= 9) ?? Math.ceil(span / 9)
+  const first = Math.ceil(min / step)
+  return Array.from({ length: Math.floor(max / step) - first + 1 }, (_, i) => (first + i) * step)
+}
+export const PIN = 62
+/** A thread from pin to pin. It drops in the gap between columns, so it never crosses the words on a card. */
+export function thread(a: Point, b: Point, col = COL): string {
+  const [x1, y1, x2, y2] = [a.x, a.y - PIN, b.x, b.y - PIN]
+  if (x2 - x1 < col * 0.5) { const m = (y1 + y2) / 2; return `M${x1} ${y1} C${x1 + 116} ${m} ${x2 + 116} ${m} ${x2} ${y2}` }
+  if (Math.abs(y2 - y1) < 4) return `M${x1} ${y1} Q${(x1 + x2) / 2} ${y1 + 16} ${x2} ${y2}`
+  const x = x1 + col, first = `M${x1} ${y1} C${x1 + col * 0.72} ${y1 + 4} ${x - col * 0.72} ${y2 + 4} ${Math.min(x, x2)} ${y2}`
+  return x2 > x + 4 ? `${first} Q${(x + x2) / 2} ${y2 + 12} ${x2} ${y2}` : first
+}
+/** A footpath: never quite straight, and always the same for the same two places. */
+export function trail(a: Point, b: Point): string {
+  const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1, y = 24
+  const side = Math.round(a.x + a.y * 3 + b.x * 7 + b.y) % 2 ? 1 : -1, o = Math.min(44, len * 0.14) * side
+  const [nx, ny] = [-dy / len, dx / len]
+  const p = (t: number, k: number) => `${(a.x + dx * t + nx * o * k).toFixed(1)} ${(a.y + y + dy * t + ny * o * k).toFixed(1)}`
+  return `M${p(0, 0)} C${p(0.3, 1.5)} ${p(0.66, -1.1)} ${p(1, 0)}`
+}
+
 /** Pairs of name plates that would touch. */
 export function overlaps(cells: Map<string, Cell>, w = PLATE + 8, h = 118): [string, string][] {
   const all = [...cells]

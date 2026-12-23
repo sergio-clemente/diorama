@@ -12,6 +12,12 @@ See what Claude is planning and doing, as a living illustrated map. Diorama is a
 
 ![A scene: one order travelling between services through an event bus](docs/scene.png)
 
+**Every board has its own world.** The look comes from the task. A study becomes a naturalist's journal, and a festival becomes an island whose landmarks gain their colours as the work gets done.
+
+![A research study as a journal: pinned cards, ink drawings and threads](docs/journal.png)
+
+![A festival plan as an island, each step a landmark](docs/island.png)
+
 ## Install
 
 In Claude Code in a terminal:

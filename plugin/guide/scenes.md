@@ -20,7 +20,7 @@ A scene explains one idea by showing it. Ask: what would I draw on a napkin? The
 
 ```
 map / flow
-  parts:  { id, title, kind, text, group, at: { col, row }, scene, state }
+  parts:  { id, title, kind, text, group, at: { col, row }, scene, state, picture }
           kind: client gateway service queue database file external page person function
   links:  { from, to, label, kind }      kind: call (solid) event (dotted) data (thick)
           a link's id is "from--to"; use it in steps' `send`
@@ -33,7 +33,7 @@ tree
 compare
   before / after: { title, items: [text] }
 timeline
-  bars: { id, title, start, end }        numbers, in `unit`
+  bars: { id, title, start, end }        numbers, in `unit`; clock: true when they are hours of a day (25 is 01:00)
 mockup
   frame: phone | browser
   blocks: { id, kind, label, items, note }   kind: bar title text button image input list map tabs row

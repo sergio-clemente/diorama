@@ -1,5 +1,6 @@
 /** The first example, written as an agent sends it: one `board` call, then a `scene` for each step worth opening. */
 export const id = 'example-microservices'
+export const order = 1
 export const board = {
   title: 'Fernway grocery delivery',
   goal: 'Split one large shop application into small services, without a shopper ever noticing.',

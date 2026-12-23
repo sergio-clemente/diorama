@@ -4,6 +4,7 @@ import type { MapScene as Data, SceneStep } from '../../shared/types'
 import { Camera, steer, type Inset } from '../camera'
 import { Icon, PartPicture, STATE_ICON } from '../ui/icons'
 import { useWords } from '../strings'
+import { drawn } from '../views/World'
 
 const PC = 244, PR = 178
 /** Lines leave and reach a part at its picture, and bend once in the gap between columns. */
@@ -81,7 +82,7 @@ export function MapScene({ scene, step, inset, onOpen, onPick, picked }: { scene
           return (
             <div key={p.id} className={`part ${lit ? (lit.has(p.id) ? 'lit' : 'dim') : ''} ${picked === p.id ? 'picked' : ''}`} data-target={`${scene.id}:${p.id}`} style={{ left: q.x, top: q.y }}>
               <button className="partbutton" onClick={e => { if (p.scene) { const r = e.currentTarget.getBoundingClientRect(); onOpen(p.scene, { x: r.x + r.width / 2, y: r.y + r.height / 2 }) } else onPick(p.id) }}>
-                <PartPicture kind={p.kind} />
+                {p.picture ? <img className="partpic" alt="" draggable={false} src={drawn(p.picture)} /> : <PartPicture kind={p.kind} />}
                 <span className="parttitle" data-fit data-solid={p.id}>{p.title}</span>
                 {p.scene && <span className="within"><Icon name="inside" size={13} />{t.openScene}</span>}
                 {p.state && <span className="partstate" data-state={p.state} title={t.states[p.state]}><Icon name={STATE_ICON[p.state]} size={12} /></span>}

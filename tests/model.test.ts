@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { applyBoard, applyEvent, applyScene, applyUpdate, newBoard, progressOf, readScene, wordsFor } from '../src/shared/model'
-import { layoutNodes, overlaps, route } from '../src/shared/layout'
+import { layoutNodes, overlaps, route, scale, thread } from '../src/shared/layout'
 import { contrast } from '../src/shared/color'
 
 const base = () => applyBoard(newBoard('Trip', 1, 'trip'), {
@@ -23,6 +23,26 @@ describe('board', () => {
     const { board, issues } = applyBoard(base(), { edges: [{ from: 'one', to: 'nowhere' }] }, 2)
     expect(board.edges).toHaveLength(2)
     expect(issues.some(i => i.where.includes('nowhere'))).toBe(true)
+  })
+  it('keeps a drawing only when it is one, and gives it the namespace it needs', () => {
+    const { board, issues } = applyBoard(base(), { nodes: [{ id: 'one', picture: '<svg viewBox="0 0 1 1"></svg>' }, { id: 'two', picture: 'https://example.com/a.png' }], look: { node: 'note', edge: 'thread', ground: { svg: '<svg viewBox="0 0 1 1"></svg>', at: { col: 0, row: 0 }, size: { cols: 2, rows: 1 } } } }, 2)
+    expect(board.nodes[0]!.picture).toContain('xmlns=')
+    expect(board.nodes[1]!.picture).toBeUndefined()
+    expect(issues.filter(i => i.level === 'fix').map(i => i.where)).toEqual(['two'])
+    expect(board.look.ground).toMatchObject({ size: { cols: 2, rows: 1 } })
+    expect(applyBoard(board, { look: { ground: null }, nodes: [{ id: 'one', picture: null }] }, 3).board).toMatchObject({ look: { edge: 'thread' } })
+    expect(applyBoard(board, { look: { ground: null } }, 3).board.look.ground).toBeUndefined()
+  })
+  it('marks time in round numbers', () => {
+    expect(scale(11, 26, true)).toEqual([12, 14, 16, 18, 20, 22, 24, 26])
+    expect(scale(0, 6)).toEqual([0, 1, 2, 3, 4, 5, 6])
+    expect(scale(3, 47)).toEqual([5, 10, 15, 20, 25, 30, 35, 40, 45])
+    expect(scale(0, 90000).length).toBeLessThan(11)
+  })
+  it('drops a thread between columns, never across a card', () => {
+    const d = thread({ x: 0, y: 0 }, { x: 244, y: 176 })
+    const p = d.match(/-?[\d.]+/g)!.map(Number), at = (t: number, i: number) => (1 - t) ** 3 * p[i]! + 3 * t * (1 - t) ** 2 * p[i + 2]! + 3 * t * t * (1 - t) * p[i + 4]! + t ** 3 * p[i + 6]!
+    for (let t = 0; t <= 1; t += 0.02) if (at(t, 0) < 70) expect(at(t, 1)).toBeLessThan(-20)
   })
   it('flags unreadable colours', () => {
     const { issues } = applyBoard(base(), { look: { palette: { surface: '#FFFFFF', ink: '#DDDDDD' } } }, 2)

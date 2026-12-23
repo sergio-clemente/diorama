@@ -68,7 +68,7 @@ function Layer({ layer, progress }: { layer: BackdropLayer; progress: number }) 
     case 'skyline': return <Skyline layer={layer} progress={progress} />
     case 'hills': return <Hills layer={layer} />
     case 'water': return <div className="water" style={{ height: `${layer.height * 100}%`, background: layer.color }} />
-    case 'svg': return <img className="drawn" alt="" src={`data:image/svg+xml;utf8,${encodeURIComponent(layer.svg)}`} style={{ left: `${(layer.x ?? 0) * 100}%`, top: `${(layer.y ?? 0) * 100}%`, width: `${(layer.width ?? 1) * 100}%` }} />
+    case 'svg': return <img className="drawn" alt="" src={`data:image/svg+xml;utf8,${encodeURIComponent(layer.svg)}`} style={{ left: `${(layer.x ?? 0) * 100}%`, [layer.foot ? 'bottom' : 'top']: `${(layer.y ?? 0) * 100}%`, width: `${(layer.width ?? 1) * 100}%` }} />
   }
 }
 

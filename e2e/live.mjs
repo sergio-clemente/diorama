@@ -5,6 +5,8 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { start } from './drive.mjs'
 import { board, scenes } from '../examples/src/microservices.mjs'
+import * as journal from '../examples/src/journal.mjs'
+import * as island from '../examples/src/island.mjs'
 
 async function linked(o) {
   const s = await start(o)
@@ -34,6 +36,14 @@ async function linked(o) {
 const near = (a, b) => Math.abs(a - b) <= 4
 const small = { title: 'Small plan', nodes: [{ id: 'one', title: 'First step', text: 'Begin here.' }, { id: 'two', title: 'Second step' }], edges: [{ from: 'one', to: 'two' }] }
 
+/** A board and each of its scenes, sent as an agent sends them: the checks must find nothing to fix. */
+async function whole(s, x) {
+  let r = await s.call('board', x.board)
+  assert.doesNotMatch(r.text, /To fix/, r.text)
+  for (const y of [...x.scenes].reverse()) { r = await s.call('scene', y); assert.match(r.text, /is on the board/); assert.doesNotMatch(r.text, /To fix/, `${y.scene.id}: ${r.text}`) }
+  r = await s.call('board', { nodes: [{ id: 'bad', title: 'Bad picture', picture: '<svg viewBox="0 0 9 9"><path d="M0 0"</svg>', at: { col: 0, row: 6 } }, { id: 'worse', title: 'No picture', picture: 'https://example.com/a.png', at: { col: 1, row: 6 } }] })
+  assert.match(r.text, /bad: This SVG does not draw/); assert.match(r.text, /worse: A picture is one/)
+}
 const parts = {
   async drawing(s) {
     await s.post('/v1/open', { title: 'Fernway', fresh: true })
@@ -48,6 +58,8 @@ const parts = {
     r = await s.call('scene', { scene: { id: 'broken', kind: 'map', title: 'Broken', parts: [{ id: 'a', title: 'A' }], links: [{ from: 'a', to: 'nowhere' }] } })
     assert.match(r.text, /One end is not a part/)
   },
+  journal: s => whole(s, journal),
+  island: s => whole(s, island),
   async sealed(s) {
     await s.call('board', small)
     const html = `<p>x</p><script>(async()=>{const out=[];
