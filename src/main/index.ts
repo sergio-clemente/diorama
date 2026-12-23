@@ -1,0 +1,344 @@
+import { BrowserWindow, app, ipcMain, net, protocol } from 'electron'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { DEFAULT_LOOK, applyBoard, applyEvent, applyScene, applyUpdate, isUrgent, newBoard, newId, wordsFor, type SessionEvent } from '../shared/model'
+import { FONTS, type Ask, type Board, type Feedback, type FontKey, type Issue, type Look, type Snapshot, type Stage, type StageCommand, type UserAction, type ViewId } from '../shared/types'
+import { HOME, flushBoards, getBoard, loadBoards, putBoard, shelf, readJson, writeJson } from './store'
+import { startServer, tell, type Reply } from './server'
+import { ORIGIN, emptyStage, guard, isInUse, noteActive, notify, openWindow, paint, prefs, restoreWindow, sealSession, setMini, shapeWindow, theWindow, windowState, type WindowState } from './window'
+
+app.setPath('userData', path.join(HOME, 'app'))
+protocol.registerSchemesAsPrivileged([{ scheme: 'diorama', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
+
+const SETTINGS = path.join(HOME, 'settings.json')
+let settings = readJson<{ language?: 'en' | 'pt' }>(SETTINGS) ?? {}
+let current: string | undefined
+let stage: Stage = emptyStage()
+const bySession = new Map<string, string>()
+const undo: { stage: Stage; look?: { id: string; look: Board['look'] }; window: WindowState | null }[] = []
+
+const strings = (): 'en' | 'pt' => settings.language ?? (app.getLocale().toLowerCase().startsWith('pt') ? 'pt' : 'en')
+const snapshot = (id = current): Snapshot => ({ board: getBoard(id) ?? null, stage, shelf: shelf(), strings: strings() })
+let queued = false
+function push(): void {
+  if (queued) return
+  queued = true
+  // Several changes in one moment are drawn once.
+  setTimeout(() => { queued = false; theWindow()?.webContents.send('state', snapshot()) }, 30)
+}
+const command = (c: StageCommand) => theWindow()?.webContents.send('command', c)
+function save(b: Board): void { putBoard(b); push() }
+function show(id: string): void { current = id; paint(getBoard(id) ?? null); push() }
+
+// --- the window -----------------------------------------------------------------------------------------------------
+
+function open(focus: boolean): void {
+  const had = theWindow()
+  const w = openWindow(key => {
+    if (key === 'reset') resetLook()
+    else if (key === 'mini') mini(!stage.mini)
+    else w.setFullScreen(!w.isFullScreen())
+  }, () => { paint(getBoard(current) ?? null); if (process.env.DIORAMA_HIDDEN !== '1') { if (focus) w.show(); else w.showInactive() } })
+  if (had && process.env.DIORAMA_HIDDEN !== '1') { if (w.isMinimized()) w.restore(); if (focus) { w.show(); w.focus() } else w.showInactive() }
+}
+function mini(on: boolean): void { stage = { ...stage, mini: on }; setMini(on); push() }
+function resetLook(): void {
+  remember()
+  stage = { ...emptyStage(), hold: stage.hold }
+  setMini(false)
+  const w = theWindow()
+  if (w) { w.setOpacity(1); w.setAlwaysOnTop(false); w.setFullScreen(false) }
+  push()
+  command({ do: 'toast', text: strings() === 'pt' ? 'Aparência reposta' : 'Look reset', undo: true })
+}
+function remember(): void {
+  const b = getBoard(current)
+  undo.push({ stage, ...(b ? { look: { id: b.id, look: b.look } } : {}), window: windowState() })
+  if (undo.length > 20) undo.shift()
+}
+function undoOne(): void {
+  const u = undo.pop()
+  if (!u) return
+  const wasMini = stage.mini
+  stage = { ...u.stage, hold: stage.hold }
+  if (wasMini !== stage.mini) setMini(stage.mini)
+  if (u.window) restoreWindow(u.window)
+  const b = getBoard(u.look?.id)
+  if (b && u.look) { putBoard({ ...b, look: u.look.look }); paint(b.id === current ? { ...b, look: u.look.look } : null) }
+  push()
+}
+
+// --- what the user does ---------------------------------------------------------------------------------------------
+
+function deliver(b: Board, items: Feedback[], now: boolean): Board {
+  if (!items.length) return b
+  const ok = tell(b.session, { text: `From the Diorama board "${b.title}":\n${wordsFor(b, items)}`, now })
+  const ids = new Set(items.map(f => f.id))
+  return ok ? { ...b, feedback: b.feedback.map(f => (ids.has(f.id) ? { ...f, state: 'sent' as const } : f)) } : b
+}
+function act(a: UserAction): void {
+  noteActive()
+  const b = getBoard(current)
+  switch (a.type) {
+    case 'active': return
+    case 'open-board': if (getBoard(a.id)) show(a.id); return
+    case 'hold': stage = { ...stage, hold: a.on }; return push()
+    case 'mini': return mini(a.on)
+    case 'fullscreen': theWindow()?.setFullScreen(a.on); return
+    case 'undo': return undoOne()
+    case 'reset-look': return resetLook()
+    case 'language': settings = { ...settings, language: a.to }; writeJson(SETTINGS, settings); return push()
+    case 'send-queued': if (b) save(deliver(b, b.feedback.filter(f => f.state === 'queued'), true)); return
+    case 'feedback': {
+      if (!b || b.isExample) return
+      const f: Feedback = { id: newId('f'), kind: a.kind, text: a.text.slice(0, 4000), state: 'queued', at: Date.now(), ...((a.ask ?? a.on) ? { on: a.ask ?? a.on! } : {}) }
+      let next: Board = { ...b, feedback: [...b.feedback, f].slice(-200), updatedAt: f.at }
+      if (a.ask) next.asks = b.asks.map(q => (q.id === a.ask ? { ...q, answer: f.text } : q))
+      if (a.kind === 'explain') next.nodes = b.nodes.map(n => (n.id === a.on ? { ...n, sceneWanted: true } : n))
+      if (isUrgent(f)) next = deliver(next, [f], true)
+      return save(next)
+    }
+  }
+}
+
+// --- what the agent does --------------------------------------------------------------------------------------------
+
+const words = (issues: Issue[]): string => {
+  const fix = issues.filter(i => i.level === 'fix'), hint = issues.filter(i => i.level === 'hint')
+  return [fix.length ? `To fix:\n${fix.map(i => `- ${i.where}: ${i.text}`).join('\n')}` : '', hint.length ? `Worth knowing:\n${hint.map(i => `- ${i.where}: ${i.text}`).join('\n')}` : ''].filter(Boolean).join('\n')
+}
+
+/** What the user said while the agent worked reaches it here, with the answer to its own report. */
+function pickUp(id: string): string {
+  const b = getBoard(id)
+  const waiting = b?.feedback.filter(f => f.state === 'queued') ?? []
+  if (!b || !waiting.length) return ''
+  const ids = new Set(waiting.map(f => f.id))
+  putBoard({ ...b, feedback: b.feedback.map(f => (ids.has(f.id) ? { ...f, state: 'seen' as const } : f)) })
+  push()
+  return `\n\nThe user wrote on the board:\n${wordsFor(b, waiting)}\nAct on it, then report each with \`update\` (\`feedback: [{ id, reply }]\`).`
+}
+
+interface Checked { issues: Issue[]; image?: string }
+let checker: BrowserWindow | undefined
+let checking: Promise<unknown> = Promise.resolve()
+/** Draws a board or a scene where nobody sees it and looks for cut text, overlaps and script errors. */
+function check(id: string, what: { scene?: string; view?: ViewId; shot?: boolean }): Promise<Checked> {
+  const run = async (): Promise<Checked> => {
+    if (!checker || checker.isDestroyed()) {
+      checker = new BrowserWindow({ show: false, width: 1440, height: 900, webPreferences: prefs({ offscreen: true, backgroundThrottling: false }) })
+      guard(checker)
+      await checker.loadURL(`${ORIGIN}/index.html?check=1`)
+    }
+    const w = checker
+    const issues = await new Promise<Issue[]>(done => {
+      const t = setTimeout(() => { ipcMain.removeAllListeners('checked'); done([{ level: 'hint', where: 'check', text: 'The drawing took too long to check.' }]) }, 9000)
+      ipcMain.removeAllListeners('checked')
+      ipcMain.once('checked', (_e, r: Issue[]) => { clearTimeout(t); done(r) })
+      w.webContents.send('check', { snapshot: { ...snapshot(id), stage: { ...stage, mini: false } }, ...what })
+    })
+    return { issues, ...(what.shot ? { image: (await w.webContents.capturePage()).resize({ width: 1200 }).toPNG().toString('base64') } : {}) }
+  }
+  const next = checking.then(run, run)
+  checking = next.catch(() => undefined)
+  return next
+}
+
+async function control(id: string, input: Record<string, unknown>): Promise<Reply> {
+  const asked = input.asked === true
+  if (!asked && stage.hold) return { text: 'Nothing changed: the user pressed "Hold still". Change the window only when they ask for it, with `asked: true`.' }
+  const moves = ['size', 'place', 'screen', 'fullscreen', 'onTop', 'opacity', 'mini', 'view', 'go', 'stop', 'play'].filter(k => input[k] !== undefined)
+  if (!asked && moves.length && isInUse()) return { text: `Nothing changed: the user is using the window right now, so ${moves.join(', ')} waits. Try again at your next report.` }
+  if (current !== id) show(id)
+  remember()
+  const did: string[] = []
+  if (input.reset === true) { stage = { ...emptyStage(), hold: stage.hold }; did.push('interface back to normal') }
+  if (typeof input.css === 'string') { stage = { ...stage, css: input.css.slice(0, 100_000) }; did.push('styles') }
+  if (Array.isArray(input.panels)) {
+    stage = { ...stage, panels: (input.panels as Record<string, unknown>[]).slice(0, 4).flatMap((p, i) => (typeof p?.html === 'string' ? [{ id: `panel-${i + 1}`, title: String(p.title ?? 'Panel').slice(0, 60), html: p.html.slice(0, 200_000), side: (['left', 'right', 'bottom'] as const).find(s => s === p.side) ?? 'right', ...(typeof p.size === 'number' ? { size: Math.min(900, Math.max(160, p.size)) } : {}) }] : [])) }
+    did.push(`${stage.panels.length} panel(s)`)
+  }
+  if (Array.isArray(input.hide)) { stage = { ...stage, hidden: (['progress', 'minimap', 'legend'] as const).filter(k => (input.hide as unknown[]).includes(k)) }; did.push('hidden parts') }
+  if (typeof input.mini === 'boolean') { mini(input.mini); did.push(input.mini ? 'mini window' : 'full window') }
+  did.push(...shapeWindow(input))
+  push()
+  await new Promise(r => setTimeout(r, 60))
+  if (typeof input.view === 'string') { command({ do: 'view', view: input.view as ViewId }); did.push(`view ${input.view}`) }
+  if (typeof input.go === 'object' && input.go) { command({ do: 'go', ...(input.go as object) }); did.push('camera') }
+  if (typeof input.stop === 'string') { command({ do: 'stop', stop: input.stop }); did.push(`stop ${input.stop}`) }
+  if (typeof input.play === 'boolean') { command({ do: 'play', on: input.play }); did.push(input.play ? 'playing' : 'paused') }
+  if (Array.isArray(input.highlight)) { command({ do: 'highlight', nodes: input.highlight.map(String) }); did.push('highlight') }
+  const big = ['css', 'panels', 'hide', 'size', 'place', 'fullscreen', 'mini', 'opacity'].some(k => input[k] !== undefined)
+  if (big || typeof input.say === 'string') command({ do: 'toast', text: typeof input.say === 'string' ? input.say.slice(0, 140) : strings() === 'pt' ? 'O Claude mudou a janela' : 'Claude changed the window', undo: big })
+  return { text: did.length ? `Done: ${did.join('; ')}.` : 'Nothing to change was given.' }
+}
+
+/** A session's board, also after the app or the session was closed in between. */
+function boardFor(session: string): Board | undefined {
+  const id = bySession.get(session) ?? (session ? shelf().find(s => getBoard(s.id)?.session === session)?.id : undefined)
+  if (id) bySession.set(session, id)
+  return getBoard(id)
+}
+function boardOf(session: string, title?: string): Board {
+  const known = boardFor(session)
+  if (known) return known
+  const b = { ...newBoard(title || 'New board', Date.now()), session }
+  bySession.set(session, b.id)
+  putBoard(b)
+  return b
+}
+
+const handlers = {
+  async open(body: Record<string, unknown>): Promise<Reply> {
+    const session = String(body.session ?? '')
+    const task = typeof body.title === 'string' ? body.title.slice(0, 90) : ''
+    const old = body.fresh === true ? boardFor(session) : undefined
+    if (old) { const { session: _gone, ...rest } = old; putBoard({ ...rest, live: false, busy: false }); bySession.delete(session) }
+    if (session) show(boardOf(session, task).id)
+    open(true)
+    return { text: 'open' }
+  },
+  async call(body: Record<string, unknown>): Promise<Reply> {
+    const session = String(body.session ?? ''), tool = String(body.tool ?? '')
+    const input = (typeof body.input === 'object' && body.input ? body.input : {}) as Record<string, unknown>
+    const agent = typeof body.agent === 'string' ? body.agent : undefined
+    const b = boardOf(session, typeof input.title === 'string' ? input.title : undefined)
+    const by = agent ? b.agents.find(a => a.id === agent)?.name : 'Claude'
+    const now = Date.now()
+    if (agent && ['board', 'ask', 'window'].includes(tool)) return { text: 'Only the main agent changes the plan, asks the user or moves the window. Report your own part with `update`, or add a drawing with `scene`.', isError: true }
+    let reply: Reply
+    switch (tool) {
+      case 'board': {
+        const r = applyBoard(b, input, now)
+        const lookChanged = r.board.look !== b.look
+        if (lookChanged && b.look !== DEFAULT_LOOK) remember()
+        save(r.board)
+        if (!theWindow()) open(false)
+        if (current !== b.id) show(b.id)
+        if (lookChanged) paint(r.board)
+        const drawn = r.board.nodes.length ? await check(b.id, {}) : { issues: [] }
+        reply = { text: [`The board has ${r.board.nodes.length} nodes, ${r.board.story.length} stops and ${Object.keys(r.board.scenes).length} scenes.`, words([...r.issues, ...drawn.issues]) || 'Checks passed.', ...(r.board.nodes.length > 3 && !Object.keys(r.board.scenes).length ? ['Next: about three scenes, for the steps the user is least likely to picture alone. Draw them before you ask for approval.'] : [])].join('\n') }
+        break
+      }
+      case 'update': {
+        const r = applyUpdate(b, Array.isArray(input.updates) ? (input.updates as Record<string, unknown>[]) : [], by, now)
+        const replies = new Map((Array.isArray(input.feedback) ? (input.feedback as Record<string, unknown>[]) : []).map(f => [String(f.id), typeof f.reply === 'string' ? f.reply.slice(0, 400) : '']))
+        const next = { ...r.board, feedback: r.board.feedback.map(f => (replies.has(f.id) ? { ...f, state: 'done' as const, ...(replies.get(f.id) ? { reply: replies.get(f.id)! } : {}) } : f)) }
+        save(next)
+        for (const n of next.nodes) if (n.type === 'milestone' && n.state === 'done' && b.nodes.find(o => o.id === n.id)?.state !== 'done') notify(n.title, b.title)
+        reply = { text: words(r.issues) || 'Noted.' }
+        break
+      }
+      case 'scene': {
+        const r = applyScene(b, input, now)
+        if (!r.scene) { reply = { text: `The scene was not added.\n${words(r.issues)}`, isError: true }; break }
+        save(r.board)
+        const drawn = await check(b.id, { scene: r.scene.id })
+        reply = { text: `Scene "${r.scene.id}" is on the board.\n${words([...r.issues, ...drawn.issues]) || 'Checks passed.'}` }
+        break
+      }
+      case 'ask': {
+        const text = typeof input.question === 'string' ? input.question.trim().slice(0, 600) : ''
+        if (!text) { reply = { text: 'Say what to ask in `question`.', isError: true }; break }
+        const kind = input.kind === 'approval' ? 'approval' : 'question'
+        const options = Array.isArray(input.options) ? input.options.map(o => String(o).slice(0, 80)).slice(0, 4) : []
+        const ask: Ask = { id: newId('ask'), kind, text, options, at: now, ...(typeof input.node === 'string' ? { node: input.node } : {}) }
+        save({ ...b, asks: [...b.asks, ask].slice(-40), nodes: b.nodes.map(n => (n.id === ask.node && n.state !== 'done' ? { ...n, state: 'waiting' as const } : n)) })
+        notify(kind === 'approval' ? (strings() === 'pt' ? 'O plano espera por ti' : 'The plan is ready for you') : text, b.title)
+        reply = { text: 'Shown to the user. Their answer arrives as a message from them. End your turn now, unless you have other work that does not depend on it.' }
+        break
+      }
+      case 'window': reply = await control(b.id, input); break
+      case 'look': {
+        // With nothing named, the picture is the window itself: what the user sees now.
+        const own = input.picture === true && typeof input.scene !== 'string' && typeof input.view !== 'string' && current === b.id ? theWindow() : undefined
+        const r = await check(b.id, { ...(typeof input.scene === 'string' ? { scene: input.scene } : {}), ...(typeof input.view === 'string' ? { view: input.view as ViewId } : {}), shot: input.picture === true && !own })
+        if (own) r.image = (await own.webContents.capturePage()).resize({ width: 1200 }).toPNG().toString('base64')
+        reply = { text: words(r.issues) || 'Checks passed.', ...(r.image ? { image: r.image } : {}) }
+        break
+      }
+      default: reply = { text: `No such tool: ${tool}`, isError: true }
+    }
+    return agent ? reply : { ...reply, text: reply.text + pickUp(b.id) }
+  },
+  events(body: Record<string, unknown>): void {
+    const session = String(body.session ?? '')
+    let b = boardFor(session)
+    if (!b) return
+    const now = Date.now()
+    for (const e of (Array.isArray(body.events) ? body.events : []) as SessionEvent[]) {
+      b = applyEvent(b, e, now)
+      // A turn that starts has read what was sent to it.
+      if (e.kind === 'busy' && e.on) b = { ...b, feedback: b.feedback.map(f => (f.state === 'sent' ? { ...f, state: 'seen' as const } : f)) }
+      // The turn ended with words still waiting: the natural pause they were waiting for.
+      if (e.kind === 'busy' && !e.on) b = deliver(b, b.feedback.filter(f => f.state === 'queued'), false)
+    }
+    save(b)
+  },
+  knows: (session: string): boolean => !!boardFor(session),
+  listening(session: string): void {
+    const b = boardFor(session)
+    if (b && !b.live) save({ ...b, live: true })
+  },
+}
+
+// --- start ----------------------------------------------------------------------------------------------------------
+
+const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png' }
+const APP_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-src diorama:; connect-src 'none'; base-uri 'none'; form-action 'none'"
+const SCENE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'"
+/** Tells the window about errors, and gives the agent's drawing the board's colours and the current step. */
+const SCENE_HEAD = `<meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden;background:transparent;color:var(--ink);font-family:var(--body,system-ui,sans-serif)}h1,h2,h3{font-family:var(--display,inherit)}</style><script>addEventListener('error',e=>parent.postMessage({diorama:'error',text:String(e.message)},'*'));addEventListener('unhandledrejection',e=>parent.postMessage({diorama:'error',text:String(e.reason)},'*'));addEventListener('message',e=>{const d=e.data||{};if(d.diorama==='look')for(const k in d.vars)document.documentElement.style.setProperty(k,d.vars[k]);if(d.diorama==='step')dispatchEvent(new CustomEvent('step',{detail:d.step}))});addEventListener('load',()=>parent.postMessage({diorama:'ready'},'*'))</script>`
+
+const FONT_FILES: Record<FontKey, string> = { overpass: 'overpass', hanken: 'hanken-grotesk', bricolage: 'bricolage-grotesque', newsreader: 'newsreader', alegreya: 'alegreya-sans', youngserif: 'young-serif', fell: 'im-fell-english', gaegu: 'gaegu', fredoka: 'fredoka' }
+/** A sealed drawing may fetch nothing, so the board's own fonts travel inside its page. */
+const fontCss = new Map<FontKey, string>()
+function fontsFor(look: Look): string {
+  return [...new Set([look.type.display, look.type.body])].map(key => {
+    const known = fontCss.get(key); if (known !== undefined) return known
+    const dir = path.join(__dirname, 'renderer', 'assets'), name = FONT_FILES[key]
+    const css = !name || !existsSync(dir) ? '' : readdirSync(dir).filter(f => f.startsWith(`${name}-latin-`) && /-latin-(wght|\d+)-normal-[^.]+\.woff2$/.test(f)).map(f =>
+      `@font-face{font-family:${FONTS[key]};font-weight:${/-latin-(\d+)-/.exec(f)?.[1] ?? '100 900'};src:url(data:font/woff2;base64,${readFileSync(path.join(dir, f)).toString('base64')}) format('woff2')}`).join('')
+    fontCss.set(key, css)
+    return css
+  }).join('')
+}
+
+function serve(): void {
+  const root = path.join(__dirname, 'renderer')
+  protocol.handle('diorama', async req => {
+    const url = new URL(req.url)
+    if (url.host === 'scene') {
+      const [, board, kind, id] = url.pathname.split('/').map(decodeURIComponent)
+      const of = getBoard(board), scene = kind === 's' ? of?.scenes[id ?? ''] : undefined
+      const html = scene?.kind === 'handmade' ? scene.html : kind === 'p' ? stage.panels.find(p => p.id === id)?.html : undefined
+      return html === undefined ? new Response('', { status: 404 }) : new Response(`<!doctype html>${SCENE_HEAD}<style>${of ? fontsFor(of.look) : ''}</style>${html}`, { headers: { 'content-type': 'text/html', 'content-security-policy': SCENE_CSP } })
+    }
+    const file = path.normalize(path.join(root, url.pathname))
+    if (url.host !== 'app' || !file.startsWith(root + path.sep) || !existsSync(file)) return new Response('', { status: 404 })
+    const res = await net.fetch(pathToFileURL(file).toString())
+    return new Response(res.body, { headers: { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream', 'content-security-policy': APP_CSP } })
+  })
+}
+
+if (!app.requestSingleInstanceLock()) app.quit()
+else {
+  app.on('second-instance', () => open(true))
+  void app.whenReady().then(async () => {
+    app.setAppUserModelId('dev.diorama')
+    sealSession()
+    serve()
+    loadBoards(path.join(__dirname, 'examples'))
+    ipcMain.handle('snapshot', () => snapshot())
+    ipcMain.on('act', (e, a: UserAction) => { if (e.sender === theWindow()?.webContents) act(a) })
+    const stop = await startServer(handlers)
+    app.on('will-quit', () => { flushBoards(); stop() })
+    const first = process.env.DIORAMA_BOARD ?? shelf()[0]?.id
+    if (first) current = first
+    if (!process.argv.includes('--quiet')) open(true)
+  })
+  app.on('window-all-closed', () => app.quit())
+  // The hidden checker must not keep the app alive once the person closed the window.
+  app.on('browser-window-created', (_e, w) => w.on('closed', () => { if (!theWindow() && checker && !checker.isDestroyed() && w !== checker) checker.destroy() }))
+}

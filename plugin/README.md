@@ -1,0 +1,37 @@
+# Diorama
+
+A living picture of what Claude is planning and doing. Type `/diorama` and a window opens with the plan as an illustrated map, made for your task. It moves as the work moves.
+
+- **Overview** shows the whole plan, what is happening now, what is left, and what needs you.
+- **Presentation** walks you through it stop by stop, with Claude's notes in the margin. Use the arrow keys, or press play.
+- **Scenes** open inside a step and explain it: how services talk to each other, what is in a file tree, what changes for the people who use it. You can go inside a part of a scene, too.
+- **You can answer back.** Comment on a step, answer a question, approve the plan, ask for an explanation, pause.
+
+## Use
+
+| Type | What happens |
+| --- | --- |
+| `/diorama <task>` | Claude plans the task, draws it and waits for your approval before starting. |
+| `/diorama` | Claude turns the work in this conversation into a board, without stopping it. |
+
+In the window: drag to move, scroll to zoom, `1` overview, `2` presentation, `F` see everything, `Esc` back, `F11` full screen, `Ctrl+Shift+M` small window, `Ctrl+Shift+R` put the interface back to normal.
+
+You can ask Claude to change the window too: "put it on my second screen", "make it bigger", "hide the mini-map", "calmer colours".
+
+## What it needs
+
+- Claude Code running on your own computer. A cloud session cannot open a window.
+- Node.js 22 or later.
+- Electron, which draws the window. The first time, Diorama tells you the size (about 120 MB to download) and waits for you to type `/diorama install`.
+
+## What it does with your work
+
+Everything stays on this computer. Boards are saved in `.diorama` in your home folder. The window listens only on this computer, with a secret that changes at every start, and cannot load anything from the internet. Drawings that Claude writes by hand run sealed: no files, no network. Live events carry the kind of work and a file's name, never its content.
+
+Until you type `/diorama`, the plugin does nothing and adds nothing to Claude's context. Claude asks for permission as it always does; Diorama never answers for you.
+
+Tested on Windows 11. macOS and Linux should work but have not been tried.
+
+## Credits
+
+See [NOTICE.md](NOTICE.md).

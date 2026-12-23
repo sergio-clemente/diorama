@@ -1,0 +1,49 @@
+# Drawing a Diorama board
+
+The board is how the user sees the work: what the plan is, what is happening, what is left, and how the things in the task fit together. They look at it more than they read you, so keep it true and keep it light.
+
+## The order of work
+
+1. **Learn enough to plan.** Read what you need first. A pretty map of a vague plan helps nobody.
+2. **Draw the plan with one `board` call**: title, goal, look, tracks, nodes, edges, story, notes. Read `look.md` before you choose the look: it is made for this task, never a default.
+3. **Fix what the answer lists.** `To fix` must be fixed; `Worth knowing` is your call.
+4. **Add about three scenes**, for the steps the user is least likely to picture alone. Read `scenes.md`. The board is usable meanwhile, so draw them after it is up, and before you ask for approval: they are how the user judges the plan. A `diorama:scene-maker` agent can draw them in the background while you work.
+5. **If you were asked to plan first**: open the presentation (`window` with `view: "presentation"`), call `ask` with `kind: "approval"`, and end your turn. Start nothing until the user approves.
+6. **While you work**, report with `update` when a step starts, meets something, or ends. A few words each. Batch them. Do not narrate every tool call: the board already shows which tools run, at no cost.
+
+## Nodes
+
+- 6 to 20 is a good plan. Fold small tasks into `items`.
+- `type`: `step`, `milestone` (something the user would celebrate), `decision` (a choice made, and why), `question` (theirs to answer), `finding`, `output` (a file, a page, a result).
+- `state`: `planned`, `working`, `waiting` (for the user), `blocked`, `done`, `failed`, `skipped`. **Say `done` only after you checked it.** An agent that ends does not finish its step: you do, once you have looked at its work.
+- Titles are short and plain (under 44 characters), and say what is achieved: "Take a payment safely", not "PaymentService implementation". `text` is one or two sentences a newcomer understands.
+- `at: { col, row }` sets places by hand. Left out, the board places nodes by their edges. Place them yourself when the shape says something, such as two strands that meet in a milestone.
+- `edges` mean "leads to". `track` colours a strand of work; two to five tracks.
+
+## The presentation
+
+`story` is a talk in 5 to 10 stops, not a list of nodes. Begin with why, end with what comes next, group stops into chapters. `say` is two sentences at most, as you would say them aloud. A stop can show a `node`, a `scene` (and its `step`), several nodes with `frame`, or everything when it names none.
+
+Notes are the margin: `explain`, `tip`, `warning`, `why`. Two sentences at most, the rest in `more`. Write one only where it tells the user something the picture does not. `on` is a node, or `scene:part`.
+
+## Several agents
+
+Start each agent's description with its step in brackets, `[orders-api] Build the endpoints`, and the board shows it at work there. Tell it to report its own step with `mcp__diorama__update` (it loads it with ToolSearch). Only you change the plan, ask, or move the window.
+
+## The user writes back
+
+Comments, changes, answers and approvals arrive as messages from them, or at the end of a tool answer. Act on each, then settle it: `update` with `feedback: [{ id, reply }]`. "Explain this" asks for a scene on that step. If they pause you, finish the thing in hand and stop.
+
+Ask with `ask` when a choice is theirs, then end your turn if nothing else can move. You cannot answer for them. Claude's own permission prompts stay in Claude.
+
+## The window is yours to shape
+
+`window` changes size, place, screen, full screen, always on top, transparency, the camera, the presentation, the interface's CSS, and panels of your own HTML. Do what the user asks with `asked: true`. On your own initiative, change it only when it helps right now: go to the step you talk about, light up what changed. Nothing you do steals the keyboard; a change is held back while they use the window or have pressed "Hold still"; big changes offer Undo; Ctrl+Shift+R always resets.
+
+CSS variables: `--surface --ink --muted --on-sky --accent --part --corner --display --body --state-<state>`. Panels and handmade scenes get the same ones, with no files and no internet.
+
+## Keep it light
+
+Send only what changed. Never resend the whole board. Do not take pictures (`look` with `picture: true`) more than once or twice: every `board` and `scene` call is already checked for cut text, overlaps, contrast and errors.
+
+Write in the user's language. Professional and warm; no jokes in the plan unless they ask for them.

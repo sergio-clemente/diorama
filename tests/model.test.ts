@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest'
+import { applyBoard, applyEvent, applyScene, applyUpdate, newBoard, progressOf, readScene, wordsFor } from '../src/shared/model'
+import { layoutNodes, overlaps, route } from '../src/shared/layout'
+import { contrast } from '../src/shared/color'
+
+const base = () => applyBoard(newBoard('Trip', 1, 'trip'), {
+  tracks: [{ id: 'a', title: 'A', color: '#37C2B1' }, { id: 'b', title: 'B', color: '#FFC457' }],
+  nodes: [{ id: 'one', title: 'One', track: 'a' }, { id: 'two', title: 'Two', track: 'a' }, { id: 'three', title: 'Three', track: 'b' }],
+  edges: [{ from: 'one', to: 'two' }, { from: 'one', to: 'three' }],
+}, 1).board
+
+describe('board', () => {
+  it('merges by id and keeps what a change leaves out', () => {
+    const { board } = applyBoard(base(), { nodes: [{ id: 'two', text: 'More' }] }, 2)
+    expect(board.nodes.find(n => n.id === 'two')).toMatchObject({ title: 'Two', text: 'More', track: 'a' })
+    expect(board.nodes).toHaveLength(3)
+  })
+  it('removes a node and the lines that touched it', () => {
+    const { board } = applyBoard(base(), { nodes: [{ id: 'two', remove: true }] }, 2)
+    expect(board.edges.map(e => e.to)).toEqual(['three'])
+  })
+  it('says which line has a missing end instead of drawing it', () => {
+    const { board, issues } = applyBoard(base(), { edges: [{ from: 'one', to: 'nowhere' }] }, 2)
+    expect(board.edges).toHaveLength(2)
+    expect(issues.some(i => i.where.includes('nowhere'))).toBe(true)
+  })
+  it('flags unreadable colours', () => {
+    const { issues } = applyBoard(base(), { look: { palette: { surface: '#FFFFFF', ink: '#DDDDDD' } } }, 2)
+    expect(issues.some(i => i.where === 'look.palette.ink' && i.level === 'fix')).toBe(true)
+    expect(contrast('#000000', '#FFFFFF')).toBeCloseTo(21)
+  })
+  it('places nodes without overlaps, even with a loop in the lines', () => {
+    const { board } = applyBoard(base(), { nodes: [{ id: 'four', title: 'Four', track: 'a' }, { id: 'five', title: 'Five', track: 'a' }], edges: [{ from: 'one', to: 'four' }, { from: 'one', to: 'five' }, { from: 'two', to: 'one' }] }, 2)
+    expect(overlaps(layoutNodes(board))).toEqual([])
+  })
+})
+
+describe('updates', () => {
+  it('records times, counts progress and refuses unknown nodes', () => {
+    const r = applyUpdate(base(), [{ node: 'one', state: 'working', progress: 0.5 }, { node: 'zzz', state: 'done' }], 'Ana', 10)
+    expect(r.board.nodes[0]).toMatchObject({ state: 'working', startedAt: 10, by: 'Ana' })
+    expect(progressOf(r.board)).toBeCloseTo(0.5 / 3)
+    expect(r.issues).toHaveLength(1)
+    const done = applyUpdate(r.board, [{ node: 'one', state: 'done' }], 'Ana', 20).board.nodes[0]!
+    expect(done).toMatchObject({ state: 'done', endedAt: 20 })
+    expect(done.progress).toBeUndefined()
+  })
+  it('an agent that ends does not mark its step done', () => {
+    let b = applyEvent(base(), { kind: 'agent.start', id: 'x', name: 'Ana', node: 'one' }, 5)
+    expect(b.nodes[0]!.state).toBe('working')
+    b = applyEvent(b, { kind: 'agent.end', id: 'x', ok: true }, 6)
+    expect(b.nodes[0]!.state).toBe('working')
+    expect(b.agents[0]!.state).toBe('finished')
+  })
+})
+
+describe('scenes', () => {
+  const map = (id: string, inner?: string) => ({ id, title: id, kind: 'map', parts: [{ id: 'p', title: 'P', ...(inner ? { scene: inner } : {}) }], links: [] })
+  it('allows three levels and refuses a fourth or a loop', () => {
+    let b = base()
+    for (const s of [map('s3'), map('s2', 's3'), map('s1', 's2')]) { const r = applyScene(b, { scene: s, node: 'one' }, 1); expect(r.scene).not.toBeNull(); b = r.board }
+    expect(applyScene(b, { scene: map('s0', 's1') }, 1).scene).toBeNull()
+    expect(applyScene(b, { scene: map('s3', 's1') }, 1).scene).toBeNull()
+  })
+  it('names a step that points at nothing', () => {
+    const r = readScene({ ...map('m'), steps: [{ title: 'Go', send: ['p--q'] }] })
+    expect(r.issues[0]!.text).toContain('p--q')
+  })
+  it('refuses a scene of no known kind with the list of kinds', () => {
+    expect(readScene({ id: 'x', title: 'X', kind: 'hologram' }).issues[0]!.text).toContain('sequence')
+  })
+})
+
+it('a line changes lanes only in the gap between columns', () => {
+  const d = route({ x: 0, y: 0 }, { x: 488, y: 176 }, [])
+  const xs = [...d.matchAll(/[LMQ](-?[\d.]+)/g)].map(m => Number(m[1]))
+  expect(xs.every(x => x <= 144 || x >= 344)).toBe(true)
+})
+
+it('tells the agent what the user said, and about what', () => {
+  const b = base()
+  expect(wordsFor(b, [{ id: 'f1', kind: 'skip', on: 'two', text: '', state: 'queued', at: 1 }])).toBe('- [f1] Please skip the step on "Two" (node two).')
+})

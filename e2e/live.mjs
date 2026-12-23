@@ -1,0 +1,137 @@
+/** The real window, driven the way the plugin drives it: `node e2e/live.mjs [part]`. Without a part, all at once. */
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { start } from './drive.mjs'
+import { board, scenes } from '../examples/src/microservices.mjs'
+
+async function linked(o) {
+  const s = await start(o)
+  const link = JSON.parse(readFileSync(path.join(s.home, 'link.json'), 'utf8')), base = `http://127.0.0.1:${link.port}`
+  const headers = { authorization: `Bearer ${link.token}`, 'content-type': 'application/json' }
+  const post = (p, body) => fetch(base + p, { method: 'POST', headers, body: JSON.stringify({ session: 's1', ...body }) }).then(r => r.json())
+  const call = (tool, input, agent) => post('/v1/call', { tool, input, ...(agent ? { agent } : {}) })
+  const events = (...e) => post('/v1/events', { events: e })
+  const heard = [], stop = new AbortController()
+  const listen = async () => {
+    const r = await fetch(`${base}/v1/listen?session=s1`, { headers, signal: stop.signal })
+    void (async () => { const d = new TextDecoder(); let c = ''; for await (const b of r.body) { c += d.decode(b); for (let i; (i = c.indexOf('\n')) >= 0; c = c.slice(i + 1)) if (c.slice(0, i).trim()) heard.push(JSON.parse(c.slice(0, i))) } })().catch(() => {})
+  }
+  const until = async (f, what) => { for (let i = 0; i < 80; i++) { const v = await f(); if (v) return v; await s.wait(50) } assert.fail(`never happened: ${what}`) }
+  const bounds = () => s.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find(x => x.isVisible()); return { ...w.getBounds(), top: w.isAlwaysOnTop(), opacity: w.getOpacity() } })
+  /** Presses something inside the closed card that holds approvals, which no page script can reach. */
+  const pressSealed = async label => {
+    const cdp = await s.page.context().newCDPSession(s.page), { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true })
+    const walk = n => { const t = (n.children ?? []).map(c => c.nodeValue ?? '').join(''); if (n.nodeName === 'BUTTON' && t.trim() === label) return n; for (const c of [...(n.children ?? []), ...(n.shadowRoots ?? [])]) { const f = walk(c); if (f) return f } }
+    const node = walk(root); assert.ok(node, `no "${label}" button`)
+    const { model } = await cdp.send('DOM.getBoxModel', { nodeId: node.nodeId }), q = model.content
+    await s.page.mouse.click((q[0] + q[4]) / 2, (q[1] + q[5]) / 2)
+  }
+  return { ...s, base, headers, post, call, events, heard, listen, until, bounds, pressSealed, close: async () => { stop.abort(); await s.app.close() } }
+}
+/** A scaled screen rounds a window's size by a pixel or two. */
+const near = (a, b) => Math.abs(a - b) <= 4
+const small = { title: 'Small plan', nodes: [{ id: 'one', title: 'First step', text: 'Begin here.' }, { id: 'two', title: 'Second step' }], edges: [{ from: 'one', to: 'two' }] }
+
+const parts = {
+  async drawing(s) {
+    await s.post('/v1/open', { title: 'Fernway', fresh: true })
+    await s.wait(300); await s.shot('live-empty')
+    let r = await s.call('board', board)
+    assert.match(r.text, /16 nodes, 9 stops/); assert.doesNotMatch(r.text, /To fix/)
+    for (const x of [...scenes].reverse()) { r = await s.call('scene', x); assert.match(r.text, /is on the board/); assert.doesNotMatch(r.text, /To fix/, `${x.scene.id}: ${r.text}`) }
+    r = await s.call('look', { scene: 'talk-map', picture: true })
+    assert.ok(r.image.length > 20_000, 'a picture came back')
+    r = await s.call('board', { nodes: [{ id: 'a-very-long-one', title: 'This title is far too long to ever fit on one small plate' }], look: { palette: { muted: '#E0E0E0' } } })
+    assert.match(r.text, /under 44/); assert.match(r.text, /contrast/)
+    r = await s.call('scene', { scene: { id: 'broken', kind: 'map', title: 'Broken', parts: [{ id: 'a', title: 'A' }], links: [{ from: 'a', to: 'nowhere' }] } })
+    assert.match(r.text, /One end is not a part/)
+  },
+  async sealed(s) {
+    await s.call('board', small)
+    const html = `<p>x</p><script>(async()=>{const out=[];
+      try{await fetch('${s.base}/v1/hello');out.push('NET')}catch{out.push('net-blocked')}
+      try{await fetch('diorama://app/index.html');out.push('APP')}catch{out.push('app-blocked')}
+      try{parent.document.title;out.push('PARENT')}catch{out.push('parent-blocked')}
+      try{localStorage.length;out.push('STORE')}catch{out.push('store-blocked')}
+      out.push(typeof window.diorama+typeof require);
+      const i=new Image();i.src='https://example.com/x.png';await new Promise(r=>{i.onload=()=>{out.push('IMG');r()};i.onerror=()=>{out.push('img-blocked');r()}});
+      throw new Error(out.join(' '))})()</script>`
+    const r = await s.call('scene', { node: 'one', scene: { id: 'spy', kind: 'handmade', title: 'Spy', html } })
+    assert.match(r.text, /net-blocked app-blocked parent-blocked store-blocked undefinedundefined img-blocked/)
+    for (const [headers, why] of [[{}, 'no token'], [{ ...s.headers, origin: 'https://evil.example' }, 'a web page']]) assert.equal((await fetch(`${s.base}/v1/hello`, { headers })).status, 403, why)
+  },
+  async talking(s) {
+    await s.call('board', small); await s.listen(); await s.events({ kind: 'busy', on: true })
+    await s.page.click('[data-node="one"] .nodebutton'); await s.wait(500)
+    // A comment waits for the next pause: here, the agent's next report.
+    await s.page.fill('.inspector textarea', 'Use the blue one'); await s.page.keyboard.press('Enter'); await s.page.waitForSelector('.inspector .said li'); await s.shot('live-comment')
+    assert.equal(s.heard.length, 0, 'not sent while the agent works')
+    let r = await s.call('update', { updates: [{ node: 'one', state: 'working', now: 'Mixing paint', progress: 0.4 }] })
+    assert.match(r.text, /Comment on "First step".*Use the blue one/s)
+    const id = /\[(f-?[\w-]+)\]/.exec(r.text)[1]
+    r = await s.call('update', { updates: [], feedback: [{ id, reply: 'Blue it is' }] })
+    assert.doesNotMatch(r.text, /Use the blue one/, 'said once')
+    await s.page.waitForSelector('.said .answer:has-text("Blue it is")')
+    // The end of a turn is a pause too.
+    await s.page.fill('.inspector textarea', 'And bigger')
+    await s.page.click('.inspector .say .button'); await s.wait(150)
+    await s.events({ kind: 'busy', on: false })
+    await s.until(() => s.heard.find(m => /And bigger/.test(m.text)), 'the comment at the end of the turn')
+    // An approval is answered in the card the agent cannot reach, whatever its stylesheet says.
+    await s.call('window', { asked: true, css: '*{display:none!important}' }); await s.wait(100)
+    await s.call('window', { asked: true, reset: true })
+    await s.call('ask', { kind: 'approval', question: 'Shall I start?' })
+    await s.wait(500); await s.shot('live-approval')
+    await s.pressSealed('Approve and start')
+    const m = await s.until(() => s.heard.find(x => /Shall I start/.test(x.text)), 'the approval')
+    assert.equal(m.now, true)
+    // A worker reports its own step and nothing more.
+    assert.equal((await s.call('window', { mini: true }, 'a1')).isError, true)
+    assert.equal((await s.call('ask', { question: 'Me?' }, 'a1')).isError, true)
+    await s.events({ kind: 'agent.start', id: 'a1', name: 'Painter', node: 'two' })
+    await s.page.waitForSelector('[data-node="two"][data-state="working"] .nodebutton')
+    await s.events({ kind: 'agent.end', id: 'a1', ok: true }); await s.wait(200)
+    assert.equal(await s.page.getAttribute('[data-node="two"]', 'data-state'), 'working', 'an agent that ends does not finish its step')
+  },
+  async window(s) {
+    await s.call('board', small); await s.wait(1300)
+    await s.call('window', { asked: true, size: { width: 900, height: 700 }, onTop: true, opacity: 0.9, place: 'center' })
+    let b = await s.bounds(); assert.ok(near(b.width, 900) && near(b.height, 700) && b.top, JSON.stringify(b)); assert.ok(Math.abs(b.opacity - 0.9) < 0.02)
+    await s.call('window', { asked: true, css: '.progress{outline:7px solid red}', panels: [{ title: 'Prices', html: '<b>12</b>', side: 'right' }] })
+    await s.page.waitForSelector('.agentpanel'); await s.wait(400); await s.shot('live-panel')
+    assert.equal(await s.page.evaluate(() => getComputedStyle(document.querySelector('.progress')).outlineStyle), 'solid')
+    // Sent as the system sends it: this shortcut is heard before the page, so no stylesheet can take it away.
+    await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(x => x.isVisible()).webContents.sendInputEvent({ type: 'keyDown', keyCode: 'R', modifiers: ['control', 'shift'] })); await s.wait(300)
+    assert.equal(await s.page.locator('.agentpanel').count(), 0, 'reset clears panels')
+    b = await s.bounds(); assert.equal(b.top, false); assert.ok(b.opacity > 0.98)
+    // As if the user had the window in front; the test must not take the real keyboard from anyone.
+    await s.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows().find(x => x.isVisible()).isFocused = () => true }); await s.page.mouse.move(300, 300); await s.wait(100)
+    assert.match((await s.call('window', { size: { width: 500, height: 500 } })).text, /user is using the window/)
+    await s.call('window', { asked: true, mini: true }); await s.wait(500); await s.shot('live-mini')
+    b = await s.bounds(); assert.ok(b.width < 500 && b.top, 'mini is small and on top')
+    await s.call('window', { asked: true, mini: false }); await s.wait(400)
+    b = await s.bounds(); assert.ok(near(b.width, 900), 'and comes back as it was')
+    await s.call('window', { asked: true, view: 'presentation' }); await s.page.waitForSelector('.strip')
+    await s.page.click('.tools .skybutton'); await s.wait(1300)
+    assert.match((await s.call('window', { view: 'overview' })).text, /Hold still/)
+  },
+  async again(s) {
+    await s.call('board', small); await s.events({ kind: 'busy', on: true }); await s.wait(900)
+    await s.events({ kind: 'ended' }); await s.close()
+    const t = await linked({ env: { DIORAMA_HOME: s.home } })
+    try {
+      const file = JSON.parse(readFileSync(path.join(s.home, 'link.json'), 'utf8')), headers = { authorization: `Bearer ${file.token}` }
+      assert.equal((await (await fetch(`http://127.0.0.1:${file.port}/v1/hello?session=s1`, { headers })).json()).board, true, 'a resumed session finds its board')
+      await t.page.waitForSelector('[data-node="two"] .nodebutton'); assert.equal(await t.page.locator('.breath').count(), 0)
+    } finally { await t.close() }
+  },
+}
+const which = process.argv[2]
+if (which) {
+  const s = await linked({ env: { DIORAMA_TEST: which } }), t = Date.now()
+  try { await parts[which](s); if (s.errors.length) throw new Error(`the window reported: ${s.errors.join(' | ')}`); console.log(`pass ${which} ${((Date.now() - t) / 1000).toFixed(1)}s`) }
+  catch (e) { process.exitCode = 1; console.log(`FAIL ${which}: ${String(e.stack ?? e).slice(0, 900)}`); await s.shot(`fail-${which}`).catch(() => {}) }
+  finally { await s.close().catch(() => {}) }
+} else await Promise.all(Object.keys(parts).map(k => new Promise(done => spawn(process.execPath, ['e2e/live.mjs', k], { stdio: 'inherit' }).on('exit', c => { if (c) process.exitCode = 1; done() }))))

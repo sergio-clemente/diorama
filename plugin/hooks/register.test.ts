@@ -1,0 +1,138 @@
+import { expect, mock, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
+import { register } from './register'
+import { agentFrom, nowFrom } from './words'
+
+const LINK = { version: 1, port: 4711, token: 'a'.repeat(43) }
+interface Options { open?: boolean; board?: boolean; launch?: number; lines?: string; reply?: object }
+
+/** The world beneath the mod: the window's file and server, and the engine's answers. */
+function world(on: On, o: Options = {}) {
+  const seen = { posts: [] as { path: string; body: any; headers: any }[], tools: [] as string[], prompts: [] as any[], runs: [] as string[][] }
+  let isOpen = o.open ?? false
+  const clock = mock.clock(on)
+  mock.env(on, { USERPROFILE: 'C:/Users/p' })
+  on('fs.exists', () => ({ value: isOpen }))
+  on('fs.read', () => ({ value: JSON.stringify(LINK) }))
+  on('session.id', () => ({ value: 's1' }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.end', () => ({ sessionId: 's1' }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('agent.spawn', () => ({ model: 'm', agentId: 'a1' }) as any)
+  on('ui.status', () => ({ value: undefined }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('tool.register', (_, e: any) => { seen.tools.push(e.name); return { value: { tool: e.name } as any } })
+  on('agent.register', (_, e: any) => ({ value: { agent: e.name } as any }))
+  on('prompt.submit', (_, e: any) => { seen.prompts.push(e); return { text: e.text } })
+  on('process.run', (_, e: any) => {
+    seen.runs.push(e.argv)
+    const exitCode = e.argv.includes('install') ? 0 : o.launch ?? 0
+    if (e.argv.includes('install')) o.launch = 0
+    else if (exitCode === 0) isOpen = true
+    return { value: { exitCode, stdout: '', stderr: '' } } as any
+  })
+  on('http.fetch', async (_, e) => {
+    const { pathname } = new URL(e.url)
+    const ok = (v: unknown) => ({ value: { status: 200, ok: true, headers: {}, text: typeof v === 'string' ? v : JSON.stringify(v) } })
+    if (pathname === '/v1/hello') return ok({ version: 1, board: o.board ?? false })
+    if (pathname === '/v1/listen') { if (o.lines) { const l = o.lines; o.lines = undefined as never; return ok(l) } await clock.sleep(1e9); return ok('') }
+    seen.posts.push({ path: pathname, body: JSON.parse(String(e.init?.body ?? 'null')), headers: e.init?.headers })
+    return ok(pathname === '/v1/call' ? o.reply ?? { text: 'Noted.' } : {})
+  })
+  return { seen, clock }
+}
+const start = ($: any) => $.session.start({ cwd: 'C:/p', surface: 'desktop', isInteractive: true })
+const events = (seen: any) => seen.posts.filter((p: any) => p.path === '/v1/events').flatMap((p: any) => p.body.events)
+
+test('a session that never types the command costs nothing: no tools, no program, no request', async ($, on) => {
+  const { seen, clock } = world(on)
+  await start($)
+  await $.turn.start({ turnId: 't1' } as any)
+  await clock.advance(1000)
+  expect(seen.tools).toEqual([]); expect(seen.runs).toEqual([]); expect(seen.posts).toEqual([])
+})
+
+test('/diorama with a task opens the window, offers the tools and asks for a plan first', async ($, on) => {
+  const { seen, clock } = world(on)
+  await start($)
+  const run = $.command.run({ command: 'diorama', args: 'Launch the bakery' })
+  await clock.advance(1000)
+  expect((await run).text).toContain('Diorama is open')
+  expect(seen.runs[0]!.at(-1)).toContain('launch.mjs')
+  expect(seen.tools).toEqual(['board', 'update', 'scene', 'ask', 'window', 'look'])
+  expect(seen.posts[0]).toMatchObject({ path: '/v1/open', body: { session: 's1', title: 'Launch the bakery', fresh: true } })
+  await clock.advance(100)
+  expect(seen.prompts[0].text).toContain('Do not start the work before I approve')
+  expect(Object.keys(seen.posts[0]!.headers).map(k => k.toLowerCase())).not.toContain('origin')
+})
+
+test('/diorama during work does not stop it, and a second one only brings the window back', async ($, on) => {
+  const { seen, clock } = world(on, { open: true })
+  await start($)
+  await $.command.run({ command: 'diorama', args: '' })
+  expect(seen.runs).toEqual([])
+  await clock.advance(100)
+  expect(seen.prompts[0].text).toContain('Do not stop the work')
+  expect(seen.posts[0]!.body.fresh).toBe(false)
+})
+
+test('nothing is downloaded before the user says so; then the first wish goes ahead by itself', async ($, on) => {
+  const { seen, clock } = world(on, { launch: 3 })
+  await start($)
+  const first = await $.command.run({ command: 'diorama', args: 'Plan the trip' })
+  expect(first.text).toContain('120 MB'); expect(first.text).toContain('/diorama install')
+  expect(seen.runs.some(r => r.includes('install'))).toBe(false); expect(seen.prompts).toEqual([])
+  const second = $.command.run({ command: 'diorama', args: 'install' })
+  await clock.advance(1000)
+  expect((await second).text).toContain('Diorama is open')
+  await clock.advance(100)
+  expect(seen.prompts[0].text).toContain('Plan the trip')
+})
+
+test('agents show on the board under the step they were started for, and end without finishing it', async ($, on) => {
+  const { seen, clock } = world(on, { open: true, board: true })
+  await start($)
+  await $.agent.spawn({ tool_use_id: 'u', prompt: 'p', description: '[orders-api] Build the endpoints', subagentType: 'general-purpose' } as any)
+  await $.session.append({ uuid: 'r1', door: 'response', origin: { kind: 'model', model: 'm' }, agentId: 'a1', message: { type: 'assistant', content: [{ type: 'tool_use', id: 't', name: 'Edit', input: { file_path: 'C:/secret/place/orders.ts', new_string: 'private' } }] } } as any)
+  await $.turn.complete({ turnId: 't2', agentId: 'a1', answer: 'ok', reason: 'answer' } as any)
+  await clock.advance(200)
+  expect(events(seen)).toEqual([
+    { kind: 'agent.start', id: 'a1', type: 'general-purpose', name: 'Build the endpoints', node: 'orders-api' },
+    { kind: 'agent.now', id: 'a1', now: 'Editing orders.ts' },
+    { kind: 'agent.end', id: 'a1', ok: true },
+  ])
+})
+
+test('a tool call reaches the window with only the fields it takes, and says which agent made it', async ($, on) => {
+  const { seen } = world(on, { open: true, board: true, reply: { text: 'Checks passed.', image: 'aGk=' } })
+  await start($)
+  const r = await $.tool.run({ tool: 'mcp__diorama__look', tool_use_id: 'u', agentId: 'a1', scene: 'map', picture: true, extra: 1 } as any) as any
+  expect(seen.posts.at(-1)!.body).toEqual({ session: 's1', tool: 'look', input: { scene: 'map', picture: true }, agent: 'a1' })
+  expect(r.content[1].source.data).toBe('aGk=')
+})
+
+test('what the user writes on the board arrives as their own message', async ($, on) => {
+  const { seen, clock } = world(on, { open: true, board: true, lines: '{"text":"Answer: yes","now":true}\n{"nonsense":1}\nnot json\n' })
+  await start($)
+  await clock.advance(500)
+  expect(seen.prompts.length).toBe(1)
+  await clock.advance(100)
+  expect(seen.prompts[0].text).toBe('Answer: yes')
+})
+
+test('a closed window is said once, and the work goes on', async ($, on) => {
+  const { clock } = world(on, { open: false })
+  await start($)
+  const r = await $.tool.run({ tool: 'mcp__diorama__update', tool_use_id: 'u', updates: [] } as any) as any
+  await clock.advance(10)
+  expect(r.result).toContain('Carry on with the work without the board')
+})
+
+test('words never carry a command or a path', async () => {
+  expect(nowFrom('Bash', { command: 'curl -H "secret"' })).toBe('Running a command')
+  expect(nowFrom('Read', { file_path: 'C:\\a\\b\\notes.md' })).toBe('Reading notes.md')
+  expect(nowFrom('mcp__diorama__update', {})).toBe(null)
+  expect(agentFrom('Just look around')).toEqual({ name: 'Just look around' })
+})
+void register

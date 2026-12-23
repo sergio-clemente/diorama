@@ -1,0 +1,5 @@
+node_modules/
+plugin/app/
+plugin/.claude-plugin/types/
+e2e/out/
+*.log

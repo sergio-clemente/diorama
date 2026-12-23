@@ -1,0 +1,241 @@
+import type { EngineInterface, Register } from 'claude-code'
+import type { LinkFile, Reply, SessionEvent } from '../types'
+import { ask, parseLine, readLink } from './link'
+import { SCENE_MAKER, TOOLS } from './tools'
+import { agentFrom, nowFrom } from './words'
+
+type Engine = EngineInterface
+const BATCH_MS = 150
+/** A stream may live ten minutes; it is opened again before that. */
+const STREAM_MS = 9 * 60_000
+
+/** This session's side of the link. Nothing here runs, and nothing is sent, until the user has typed `/diorama`. */
+const my = {
+  session: '', on: false, link: null as LinkFile | null, gen: 0,
+  queue: [] as SessionEvent[], timer: undefined as { cancel: () => void } | undefined,
+  /** Whether the main agent is in the middle of a turn. */
+  busy: false, agents: new Set<string>(), offered: false,
+  /** What the user asked for while the window's runtime was missing. */
+  waiting: undefined as string | undefined,
+}
+
+// --- the window ------------------------------------------------------------------------------------------------------
+
+/** The window if it answers. A link file left by one that crashed does not count. */
+async function reach($: Engine): Promise<LinkFile | null> {
+  const link = await readLink($)
+  const hello = link && (await ask($, link, `/v1/hello?session=${encodeURIComponent(my.session)}`))
+  return hello?.version === 1 ? link : null
+}
+
+const launcher = ($: Engine, ...args: string[]) => $.process.run(['node', `${$.plugin.root}/launch.mjs`, ...args], { timeoutMs: args.length ? 540_000 : 15_000 })
+
+type Opened = { link: LinkFile } | { problem: 'missing' | 'no-node' | 'no-window' }
+async function openWindow($: Engine): Promise<Opened> {
+  const running = await reach($)
+  if (running) return { link: running }
+  let code: number | null
+  try { code = (await launcher($)).exitCode } catch { return { problem: 'no-node' } }
+  if (code === 3) return { problem: 'missing' }
+  if (code !== 0) return { problem: 'no-window' }
+  for (let i = 0; i < 60; i++) {
+    await $.clock.sleep(250)
+    const link = await reach($)
+    if (link) return { link }
+  }
+  return { problem: 'no-window' }
+}
+
+const PROBLEMS = {
+  missing: [
+    'Diorama draws its window with Electron, which is not on this computer yet.',
+    '',
+    'Setting it up downloads Electron 45.7.0 from the npm registry and GitHub, once: about 120 MB to download and 360 MB on disk, in the `.diorama` folder of your home folder. Nothing else on the computer changes.',
+    '',
+    'To go ahead, type `/diorama install`. What you asked for starts by itself when it is ready.',
+  ].join('\n'),
+  'no-node': 'Diorama needs Node.js to start its window, and `node` was not found. Install it from nodejs.org, then type `/diorama` again.',
+  'no-window': 'The Diorama window did not open. Type `/diorama` to try again.',
+}
+
+// --- live events: these cost no tokens ---------------------------------------------------------------------------------
+
+function tell($: Engine, event: SessionEvent): void {
+  if (!my.on) return
+  my.queue.push(event)
+  my.timer ??= $.clock.after(BATCH_MS, () => { my.timer = undefined; void flush($).catch(() => undefined) })
+}
+async function flush($: Engine): Promise<void> {
+  const events = my.queue.splice(0)
+  if (!events.length) return
+  const sent = my.link && (await ask($, my.link, '/v1/events', { session: my.session, events }))
+  if (sent) return
+  // The window was closed, or closed and opened again on another port.
+  my.link = await reach($)
+  if (my.link) { await ask($, my.link, '/v1/events', { session: my.session, events }); void listen($).catch(() => undefined) }
+}
+
+// --- what the user says on the board ---------------------------------------------------------------------------------
+
+async function deliver($: Engine, line: string): Promise<void> {
+  const said = parseLine(line)
+  if (!said) return
+  // The user pressed Send, Approve or Pause in the window: these are their own words, so they arrive as theirs.
+  await $.prompt.submit(said.now && my.busy ? { text: said.text, asUser: true, wait: false } : { text: said.text, asUser: true })
+}
+
+async function listen($: Engine): Promise<void> {
+  const gen = ++my.gen
+  while (gen === my.gen && my.link) {
+    const { port, token } = my.link
+    let carry = ''
+    try {
+      for await (const piece of $.http.stream(`http://127.0.0.1:${port}/v1/listen?session=${encodeURIComponent(my.session)}`, { headers: { authorization: `Bearer ${token}` }, timeoutMs: STREAM_MS })) {
+        if (gen !== my.gen) return
+        carry += piece.text ?? ''
+        for (let i; (i = carry.indexOf('\n')) >= 0;) {
+          const line = carry.slice(0, i)
+          carry = carry.slice(i + 1)
+          // Not awaited: a message that waits for the turn to end must not hold back the next one.
+          if (line.trim()) void deliver($, line).catch(() => undefined)
+        }
+      }
+    } catch { /* ended like any other stream */ }
+    if (gen !== my.gen) return
+    await $.clock.sleep(1000)
+    if (gen !== my.gen) return
+    my.link = await reach($)
+  }
+}
+
+// --- joining ---------------------------------------------------------------------------------------------------------
+
+async function join($: Engine, link: LinkFile): Promise<void> {
+  my.link = link
+  my.on = true
+  if (!my.offered) {
+    my.offered = true
+    for (const tool of TOOLS) await $.tool.register({ ...tool, isDeferred: true })
+    const guide = `${$.plugin.root}/guide`
+    await $.agent.register({ name: 'scene-maker', description: SCENE_MAKER.description, prompt: SCENE_MAKER.prompt(guide), tools: ['Read', 'Grep', 'Glob', 'ToolSearch', 'mcp__diorama__scene', 'mcp__diorama__look'] }).catch(() => undefined)
+  }
+  void listen($).catch(() => undefined)
+}
+
+const NAMES = TOOLS.map(t => `mcp__diorama__${t.name}`).join(',')
+export function promptFor(task: string, root: string): string {
+  const start = `Read ${root}/guide/GUIDE.md, then load the board's tools with ToolSearch: "select:${NAMES}".`
+  return task
+    ? `Show this work as a Diorama board, plan first.\n\nThe task: ${task}\n\n${start} The Diorama window is already open and empty. Look at what you need to plan well, then draw the plan and its look, add about three scenes that explain it, open the presentation, and ask me to approve it with \`ask\` (\`kind: "approval"\`). Do not start the work before I approve.`
+    : `Turn the work we are doing in this conversation into a Diorama board.\n\n${start} The Diorama window is already open and empty. Draw what is done, what is happening now and what is left, with a look made for this task. Do not stop the work: carry on with it afterwards and keep the board up to date.`
+}
+
+async function begin($: Engine, task: string): Promise<{ text: string }> {
+  const opened = await openWindow($)
+  if ('problem' in opened) {
+    if (opened.problem === 'missing') my.waiting = task
+    return { text: PROBLEMS[opened.problem] }
+  }
+  const hello = await ask($, opened.link, `/v1/hello?session=${encodeURIComponent(my.session)}`)
+  const again = !task && hello?.board === true
+  await ask($, opened.link, '/v1/open', { session: my.session, title: task.slice(0, 90), fresh: !!task })
+  await join($, opened.link)
+  if (again) return { text: 'The board is open.' }
+  const text = promptFor(task, $.plugin.root)
+  try {
+    await $.prompt.submit({ text, asUser: true, consent: task ? `Typed /diorama ${task}`.slice(0, 4000) : 'Typed /diorama' })
+  } catch {
+    // A command that was not typed (a script ran it) may only ask once it has returned.
+    $.clock.after(50, () => { void $.prompt.submit({ text, asUser: true }).catch(() => undefined) })
+  }
+  return { text: task ? 'Diorama is open. Claude is drawing the plan.' : 'Diorama is open. Claude is drawing the work so far.' }
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    const r = await next(e)
+    my.session = await $.session.id()
+    await $.command.register({ name: 'diorama', description: 'Show the work as a living board: /diorama <task> plans it first, /diorama shows what is happening now' })
+    // A session that already had a board, resumed: it joins again by itself, if the window is open.
+    const link = await readLink($)
+    const hello = link && (await ask($, link, `/v1/hello?session=${encodeURIComponent(my.session)}`, undefined, 800))
+    if (link && hello?.board === true) await join($, link)
+    return r
+  })
+
+  on('command.run', { command: 'diorama' }, async ($, e) => {
+    const said = String(e.args ?? '').trim()
+    if (said !== 'install') return begin($, said)
+    $.ui.status('Diorama: setting up the window…')
+    try {
+      const r = await launcher($, 'install')
+      if (r.exitCode !== 0) return { text: `The window could not be set up.\n\n${(r.stderr || r.stdout).trim().slice(-500)}` }
+    } catch (err) {
+      return { text: /ENOENT|not found/i.test(String(err)) ? PROBLEMS['no-node'] : `The window could not be set up: ${String(err).slice(0, 300)}` }
+    } finally { $.ui.status(undefined) }
+    if (my.waiting === undefined) return { text: 'Diorama is ready. Type `/diorama` and what you want to do.' }
+    const task = my.waiting
+    my.waiting = undefined
+    return begin($, task)
+  })
+
+  on('tool.run', { tool: /^mcp__diorama__/ }, async ($, e) => {
+    const { tool, tool_use_id: _id, agentId, ...rest } = e as unknown as Record<string, unknown> & { tool: string; agentId?: string }
+    const known = TOOLS.find(t => `mcp__diorama__${t.name}` === tool)
+    if (!known) return { deny: `There is no ${tool}.` }
+    // Only what the tool takes goes to the window.
+    const input = Object.fromEntries(Object.entries(rest).filter(([k]) => k in known.inputSchema.properties))
+    const body = { session: my.session, tool: known.name, input, ...(agentId ? { agent: agentId } : {}) }
+    // What happened before this call is on the board before its answer is.
+    my.timer?.cancel(); my.timer = undefined
+    await flush($)
+    let reply = my.link && ((await ask($, my.link, '/v1/call', body, 40_000)) as Reply | null)
+    if (!reply) {
+      const link = await reach($)
+      if (link) { my.link = link; void listen($).catch(() => undefined); reply = (await ask($, link, '/v1/call', body, 40_000)) as Reply | null }
+    }
+    if (!reply) return { result: 'The user closed the Diorama window. Carry on with the work without the board, and do not call these tools again unless they type /diorama.' }
+    const words = String(reply.text ?? '')
+    if (!reply.image) return { result: words, ...(reply.isError ? { isError: true } : {}) }
+    return { result: words, content: [{ type: 'text', text: words }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: reply.image } }] }
+  })
+
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) { my.busy = true; tell($, { kind: 'busy', on: true }) }
+    return next(e)
+  })
+  on('turn.complete', async ($, e, next) => {
+    const r = await next(e)
+    if (e.agentId === undefined) { my.busy = false; tell($, { kind: 'busy', on: false }) }
+    else if (my.agents.delete(e.agentId)) tell($, { kind: 'agent.end', id: e.agentId, ok: e.reason === 'answer' })
+    return r
+  })
+  on('agent.spawn', async ($, e, next) => {
+    const r = await next(e)
+    if (my.on && r.agentId) {
+      my.agents.add(r.agentId)
+      tell($, { kind: 'agent.start', id: r.agentId, type: e.subagentType, ...agentFrom(e.description) })
+    }
+    return r
+  })
+  on('session.append', async ($, e, next) => {
+    const r = await next(e)
+    if (!my.on || e.message.type !== 'assistant' || !Array.isArray(e.message.content)) return r
+    for (const b of e.message.content as { type: string; name?: unknown; input?: unknown }[]) {
+      const now = b.type === 'tool_use' && typeof b.name === 'string' ? nowFrom(b.name, b.input) : null
+      if (now) tell($, e.agentId ? { kind: 'agent.now', id: e.agentId, now } : { kind: 'main.now', now })
+    }
+    return r
+  })
+  on('session.end', async ($, e, next) => {
+    if (my.on) {
+      my.timer?.cancel(); my.timer = undefined
+      my.queue.push({ kind: 'ended' })
+      await flush($)
+    }
+    my.gen++; my.on = false; my.busy = false; my.link = null; my.agents.clear()
+    const r = await next(e)
+    if (e.reason === 'clear') my.session = await $.session.id()
+    return r
+  })
+}

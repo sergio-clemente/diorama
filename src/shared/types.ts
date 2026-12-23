@@ -1,0 +1,254 @@
+/** The board: what an agent sends and what the window draws. Everything here is plain JSON. */
+
+export const STATES = ['planned', 'working', 'waiting', 'blocked', 'done', 'failed', 'skipped'] as const
+export type NodeState = (typeof STATES)[number]
+export const NODE_TYPES = ['step', 'milestone', 'decision', 'question', 'finding', 'output'] as const
+export type NodeType = (typeof NODE_TYPES)[number]
+export const VIEWS = ['overview', 'presentation', 'timeline', 'agents'] as const
+export type ViewId = (typeof VIEWS)[number]
+
+export const FONTS = {
+  overpass: "'Overpass Variable'",
+  hanken: "'Hanken Grotesk Variable'",
+  bricolage: "'Bricolage Grotesque Variable'",
+  newsreader: "'Newsreader Variable'",
+  alegreya: "'Alegreya Sans'",
+  youngserif: "'Young Serif'",
+  fell: "'IM Fell English'",
+  gaegu: "'Gaegu'",
+  fredoka: "'Fredoka Variable'",
+} as const
+export type FontKey = keyof typeof FONTS
+
+/** One layer of the world behind the map. `depth` 0 is far away (hardly moves), 1 moves with the map. */
+export type BackdropLayer = { depth?: number; opacity?: number } & (
+  | { kind: 'sky'; colors: string[]; angle?: number }
+  | { kind: 'stars'; color?: string; count?: number }
+  | { kind: 'sun'; color: string; x: number; y: number; size: number }
+  | { kind: 'clouds'; color: string; y?: number; count?: number }
+  /** Buildings whose windows light up as the work gets done. */
+  | { kind: 'skyline'; color: string; lit?: string; height: number; seed?: number }
+  | { kind: 'hills'; color: string; height: number; seed?: number }
+  | { kind: 'water'; color: string; height: number }
+  /** The agent's own drawing: an `<svg>` document, drawn as a picture. */
+  | { kind: 'svg'; svg: string; x?: number; y?: number; width?: number }
+)
+
+export interface Look {
+  name: string
+  palette: {
+    /** Panels, plates and signs. */
+    surface: string
+    ink: string
+    muted: string
+    /** Text set straight on the backdrop. */
+    onSky: string
+    accent: string
+    /** The main colour of the pictures inside scenes. */
+    part?: string
+    states?: Partial<Record<NodeState, string>>
+  }
+  type: { display: FontKey; body: FontKey }
+  node: 'station' | 'card'
+  edge: 'transit' | 'curve'
+  traveller: 'train' | 'dot' | 'none'
+  corner: number
+  backdrop: BackdropLayer[]
+  /** 1 is the normal pace; 1.5 is slower and calmer. */
+  pace?: number
+}
+
+export interface Track { id: string; title: string; color: string }
+
+export interface BoardNode {
+  id: string
+  title: string
+  type: NodeType
+  state: NodeState
+  /** One or two sentences: what this is. */
+  text?: string
+  track?: string
+  /** 0 to 1, for a working step. */
+  progress?: number
+  /** What is happening right now, in a few words. */
+  now?: string
+  /** Who works on it (an agent's name). */
+  by?: string
+  /** Place on the grid. Left out, the board places it. */
+  at?: { col: number; row: number }
+  /** Checklist or results shown when opened. */
+  items?: { text: string; done?: boolean }[]
+  /** The scene inside this step. */
+  scene?: string
+  /** An "Explain this" request is waiting for a scene. */
+  sceneWanted?: boolean
+  startedAt?: number
+  endedAt?: number
+}
+
+export interface BoardEdge { id: string; from: string; to: string; track?: string; label?: string }
+
+export const NOTE_KINDS = ['explain', 'tip', 'warning', 'why'] as const
+export interface Note {
+  id: string
+  /** A node's id, or `scene:part` for a part of a scene. */
+  on: string
+  kind: (typeof NOTE_KINDS)[number]
+  text: string
+  more?: string
+  by?: string
+}
+
+/** One stop of the presentation. */
+export interface Stop {
+  id: string
+  title: string
+  say?: string
+  chapter?: string
+  node?: string
+  scene?: string
+  step?: number
+  /** Nodes to frame together. */
+  frame?: string[]
+}
+
+export const PART_KINDS = ['client', 'gateway', 'service', 'queue', 'database', 'file', 'external', 'page', 'person', 'function'] as const
+export type PartKind = (typeof PART_KINDS)[number]
+export interface ScenePart {
+  id: string
+  title: string
+  kind: PartKind
+  text?: string
+  at?: { col: number; row: number }
+  group?: string
+  /** A scene inside this part. */
+  scene?: string
+  state?: NodeState
+}
+export interface SceneLink { id: string; from: string; to: string; label?: string; kind?: 'call' | 'event' | 'data' }
+export interface SceneStep { title: string; text?: string; focus?: string[]; send?: string[] }
+
+interface SceneBase { id: string; title: string; text?: string; steps?: SceneStep[] }
+export type MapScene = SceneBase & { kind: 'map' | 'flow'; parts: ScenePart[]; links: SceneLink[]; groups?: { id: string; title: string }[] }
+export type SequenceScene = SceneBase & {
+  kind: 'sequence'
+  actors: { id: string; title: string; kind?: PartKind }[]
+  messages: { id: string; from: string; to: string; label: string; kind?: 'call' | 'event' | 'reply'; text?: string }[]
+}
+export interface TreeItem { name: string; text?: string; state?: NodeState; children?: TreeItem[] }
+export type TreeScene = SceneBase & { kind: 'tree'; root: TreeItem }
+export type CompareScene = SceneBase & {
+  kind: 'compare'
+  before: { title: string; items: string[] }
+  after: { title: string; items: string[] }
+}
+export type TimelineScene = SceneBase & { kind: 'timeline'; unit?: string; bars: { id: string; title: string; start: number; end: number; track?: string; text?: string }[] }
+export interface MockBlock { kind: 'bar' | 'title' | 'text' | 'button' | 'image' | 'input' | 'list' | 'map' | 'tabs' | 'row'; label?: string; items?: string[]; id?: string; note?: string }
+export type MockupScene = SceneBase & { kind: 'mockup'; frame: 'phone' | 'browser'; blocks: MockBlock[] }
+export type ChartScene = SceneBase & { kind: 'chart'; chart: 'bar' | 'line'; unit?: string; labels: string[]; series: { name: string; values: number[]; color?: string }[] }
+/** The agent's own HTML, SVG, CSS and script, run in a sealed frame. */
+export type HandmadeScene = SceneBase & { kind: 'handmade'; html: string }
+export type Scene = MapScene | SequenceScene | TreeScene | CompareScene | TimelineScene | MockupScene | ChartScene | HandmadeScene
+export const SCENE_KINDS = ['map', 'flow', 'sequence', 'tree', 'compare', 'timeline', 'mockup', 'chart', 'handmade'] as const
+
+export interface AgentOnBoard {
+  id: string
+  name: string
+  kind?: string
+  node?: string
+  state: 'running' | 'finished' | 'failed'
+  /** What it does right now: a tool's name and what it is on. */
+  now?: string
+  tools: number
+  startedAt: number
+  endedAt?: number
+}
+
+export interface Ask {
+  id: string
+  node?: string
+  kind: 'question' | 'approval'
+  text: string
+  options: string[]
+  answer?: string
+  at: number
+}
+
+export type FeedbackKind = 'comment' | 'answer' | 'change' | 'pause' | 'resume' | 'explain' | 'skip' | 'add' | 'move'
+export interface Feedback {
+  id: string
+  kind: FeedbackKind
+  /** The node, note, scene part or ask it is about. */
+  on?: string
+  text: string
+  /** queued: waits here. sent: on its way. seen: the agent has read it. done: the agent acted on it. */
+  state: 'queued' | 'sent' | 'seen' | 'done'
+  reply?: string
+  at: number
+}
+
+export interface LogLine { at: number; text: string; node?: string; by?: string }
+
+export interface Board {
+  id: string
+  title: string
+  goal?: string
+  look: Look
+  tracks: Track[]
+  nodes: BoardNode[]
+  edges: BoardEdge[]
+  notes: Note[]
+  story: Stop[]
+  scenes: Record<string, Scene>
+  /** The extra views the agent chose, at most two. */
+  views: ViewId[]
+  agents: AgentOnBoard[]
+  asks: Ask[]
+  feedback: Feedback[]
+  log: LogLine[]
+  session?: string
+  live: boolean
+  /** Whether the agent is working (a turn runs) right now. */
+  busy: boolean
+  isExample?: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+/** What the window shows besides the board; the agent may change all of it. */
+export interface Stage {
+  /** The agent's own stylesheet, over the whole window. */
+  css: string
+  panels: { id: string; title: string; html: string; side: 'left' | 'right' | 'bottom'; size?: number }[]
+  /** Parts of the interface hidden by the agent. */
+  hidden: ('progress' | 'minimap' | 'legend')[]
+  hold: boolean
+  mini: boolean
+}
+
+export interface ShelfItem { id: string; title: string; live: boolean; progress: number; updatedAt: number; isExample?: boolean; colors: string[] }
+
+/** What the renderer is told to do once (camera moves, view changes). */
+export type StageCommand =
+  | { do: 'view'; view: ViewId }
+  | { do: 'go'; node?: string; scene?: string; step?: number; fit?: true; zoom?: number }
+  | { do: 'stop'; stop: string }
+  | { do: 'play'; on: boolean }
+  | { do: 'highlight'; nodes: string[] }
+  | { do: 'toast'; text: string; undo?: boolean }
+
+export interface Snapshot { board: Board | null; stage: Stage; shelf: ShelfItem[]; strings: 'en' | 'pt' }
+
+export type UserAction =
+  | { type: 'feedback'; kind: FeedbackKind; on?: string; text: string; ask?: string }
+  | { type: 'send-queued' }
+  | { type: 'open-board'; id: string }
+  | { type: 'hold'; on: boolean }
+  | { type: 'mini'; on: boolean }
+  | { type: 'fullscreen'; on: boolean }
+  | { type: 'undo' }
+  | { type: 'reset-look' }
+  | { type: 'language'; to: 'en' | 'pt' }
+  | { type: 'active' }
+
+export interface Issue { level: 'fix' | 'hint'; where: string; text: string }
