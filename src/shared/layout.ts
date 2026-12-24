@@ -98,12 +98,6 @@ export function route(from: Point, to: Point, others: Point[], col = COL): strin
   return rounded(hits(to.y, from.x + far, to.x) <= hits(from.y, from.x, to.x - far) ? early : late, 30)
 }
 
-export const curve = (a: Point, b: Point): string => {
-  const dx = Math.max(60, Math.abs(b.x - a.x) * 0.5)
-  return `M${a.x} ${a.y} C${a.x + dx} ${a.y} ${b.x - dx} ${b.y} ${b.x} ${b.y}`
-}
-
-/** How far above a step's middle its pin sits. */
 /** Round numbers along a line of time, at most ten: whole steps of 1, 2 or 5, or hours that divide a day. */
 export function scale(min: number, max: number, clock?: boolean): number[] {
   const span = Math.max(1, max - min)
@@ -112,6 +106,7 @@ export function scale(min: number, max: number, clock?: boolean): number[] {
   const first = Math.ceil(min / step)
   return Array.from({ length: Math.floor(max / step) - first + 1 }, (_, i) => (first + i) * step)
 }
+/** How far above a step's middle its pin sits. */
 export const PIN = 62
 /** A thread from pin to pin. It drops in the gap between columns, so it never crosses the words on a card. */
 export function thread(a: Point, b: Point, col = COL): string {
@@ -121,21 +116,90 @@ export function thread(a: Point, b: Point, col = COL): string {
   const x = x1 + col, first = `M${x1} ${y1} C${x1 + col * 0.72} ${y1 + 4} ${x - col * 0.72} ${y2 + 4} ${Math.min(x, x2)} ${y2}`
   return x2 > x + 4 ? `${first} Q${(x + x2) / 2} ${y2 + 12} ${x2} ${y2}` : first
 }
-/** A footpath: never quite straight, and always the same for the same two places. */
-export function trail(a: Point, b: Point): string {
-  const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1, y = 24
-  const side = Math.round(a.x + a.y * 3 + b.x * 7 + b.y) % 2 ? 1 : -1, o = Math.min(44, len * 0.14) * side
-  const [nx, ny] = [-dy / len, dx / len]
-  const p = (t: number, k: number) => `${(a.x + dx * t + nx * o * k).toFixed(1)} ${(a.y + y + dy * t + ny * o * k).toFixed(1)}`
-  return `M${p(0, 0)} C${p(0.3, 1.5)} ${p(0.66, -1.1)} ${p(1, 0)}`
+/** A step as an obstacle: its middle, whether it has a drawing, how much its mark takes, and how many lines its title has. */
+export interface Site extends Point { picture?: boolean; big?: boolean; lines?: number }
+interface Rect { x0: number; y0: number; x1: number; y1: number }
+/** Where the mark or drawing stands, and the title sign under it. */
+export function boxesOf(s: Site): { mark: Rect; plate: Rect } {
+  const r = s.big ? 38 : 30, top = s.picture ? 34 : s.big ? 37 : 30
+  return {
+    mark: s.picture ? { x0: s.x - 69, y0: s.y - 70, x1: s.x + 69, y1: s.y + 30 } : { x0: s.x - r, y0: s.y - r, x1: s.x + r, y1: s.y + r },
+    plate: { x0: s.x - PLATE / 2, y0: s.y + top, x1: s.x + PLATE / 2, y1: s.y + top + 38 + 21 * (s.lines ?? 2) },
+  }
+}
+/** Rows stand further apart when the steps have drawings, so a title never touches the drawing under it. A ground keeps the plain grid it was drawn for. */
+export const rowOf = (b: { nodes: { picture?: string | undefined }[]; look: { ground?: unknown } }): number => (!b.look.ground && b.nodes.some(n => n.picture) ? 216 : ROW)
+
+type Piece = [Point, Point, Point, Point]
+const between = (p: Point, q: Point, t: number): Point => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t })
+const straight = (p: Point, q: Point): Piece => [p, between(p, q, 1 / 3), between(p, q, 2 / 3), q]
+/** Leaves and arrives level, and changes height on the way. */
+const ess = (p: Point, q: Point, k = 0.9): Piece => [p, { x: p.x + (q.x - p.x) * k, y: p.y }, { x: q.x - (q.x - p.x) * k, y: q.y }, q]
+const at = ([p, q, r, s]: Piece, t: number): Point => {
+  const u = 1 - t, [a, b, c, d] = [u * u * u, 3 * t * u * u, 3 * t * t * u, t * t * t]
+  return { x: a * p.x + b * q.x + c * r.x + d * s.x, y: a * p.y + b * q.y + c * r.y + d * s.y }
+}
+/** A walked line is never quite straight, and always the same for the same two places. */
+function sway(piece: Piece, seed: number): Piece {
+  const [p, q, r, s] = piece, len = Math.hypot(s.x - p.x, s.y - p.y) || 1, o = Math.min(26, len * 0.09) * (Math.round(seed) % 2 ? 1 : -1)
+  const n = { x: (-(s.y - p.y) / len) * o, y: ((s.x - p.x) / len) * o }
+  return [p, { x: q.x + n.x, y: q.y + n.y }, { x: r.x - n.x, y: r.y - n.y }, s]
+}
+
+/** How many titles and marks a line runs through; its own two ends count for their titles only. */
+function crossed(pieces: Piece[], from: Site, to: Site, others: Site[], half: number): number {
+  const walls = [...[from, to].map(s => boxesOf(s).plate), ...others.flatMap(s => Object.values(boxesOf(s)) as Rect[])]
+  const points = pieces.flatMap(p => Array.from({ length: 25 }, (_, i) => at(p, i / 24)))
+  return walls.filter(w => points.some(p => p.x > w.x0 - half && p.x < w.x1 + half && p.y > w.y0 - half && p.y < w.y1 + half)).length
+}
+
+/**
+ * A line or footpath between two steps that stays clear of every title and drawing. It leaves at the side of the mark, above
+ * the title, and changes height only where nothing stands. Several ways are tried; the shortest that is clear wins.
+ */
+export function way(from: Site, to: Site, others: Site[], kind: 'curve' | 'trail' | 'rails'): { d: string; hits: number } {
+  // Beside a drawing the line runs at its feet; a plain mark covers the line's end itself.
+  const port = (s: Site, side: 1 | -1): Point => (s.picture ? { x: s.x + side * 70, y: s.y + 12 } : { x: s.x + side * (s.big ? 30 : 20), y: s.y })
+  const clear = PLATE / 2 + 12, seed = from.x + from.y * 3 + to.x * 7 + to.y, half = kind === 'curve' ? 4 : 8
+  const tries: Piece[][] = []
+  const dir: 1 | -1 = to.x >= from.x ? 1 : -1
+  const p = port(from, dir), q = port(to, dir === 1 ? -1 : 1), run = (q.x - p.x) * dir
+  if (run > 24) {
+    const free = kind === 'trail' ? sway(ess(p, q, 0.5), seed) : ess(p, q, 0.5)
+    tries.push([free], [ess(p, q, 0.72)], [ess(p, q)])
+    // The gaps beside each of the two steps, where no title stands.
+    const gap = Math.min(COL - 2 * clear, Math.max(24, Math.abs(to.x - from.x) - 2 * clear))
+    const a1 = from.x + dir * clear, a2 = a1 + dir * gap, b2 = to.x - dir * clear, b1 = b2 - dir * gap
+    const via = (y: number): Piece[] => [straight(p, { x: a1, y: p.y }), ess({ x: a1, y: p.y }, { x: a2, y }), straight({ x: a2, y }, { x: b1, y }), ess({ x: b1, y }, { x: b2, y: q.y }), straight({ x: b2, y: q.y }, q)]
+    tries.push([straight(p, { x: a1, y: p.y }), ess({ x: a1, y: p.y }, { x: a2, y: q.y }), straight({ x: a2, y: q.y }, q)], [straight(p, { x: b1, y: p.y }), ess({ x: b1, y: p.y }, { x: b2, y: q.y }), straight({ x: b2, y: q.y }, q)])
+    if ((b1 - a2) * dir > 0) for (const s of others) if ((s.x - from.x) * dir > 60 && (to.x - s.x) * dir > 60) { const { mark, plate } = boxesOf(s); tries.push(via(mark.y0 - 16), via(plate.y1 + 16)) }
+  }
+  // One above the other: around the side, or straight down when there is room between title and drawing.
+  for (const side of [1, -1] as const) {
+    const [r, s] = [port(from, side), port(to, side)], out = (side === 1 ? Math.max(r.x, s.x) : Math.min(r.x, s.x)) + side * 86
+    tries.push([[r, { x: out, y: r.y }, { x: out, y: s.y }, s]])
+    // A plain mark is narrow: first level past the title, then around.
+    const x = (side === 1 ? Math.max(from.x, to.x) : Math.min(from.x, to.x)) + side * clear, turn = x + side * 44
+    tries.push([straight(r, { x, y: r.y }), [{ x, y: r.y }, { x: turn, y: r.y }, { x: turn, y: s.y }, { x, y: s.y }], straight({ x, y: s.y }, s)])
+  }
+  const [up, low] = from.y < to.y ? [from, to] : [to, from], head = boxesOf(low).mark.y0 - 4, foot = boxesOf(up).plate.y1 + 8
+  if (head - foot > 30) { const down: Piece = [{ x: up.x, y: foot }, { x: up.x, y: foot + (head - foot) * 0.6 }, { x: low.x, y: head - (head - foot) * 0.6 }, { x: low.x, y: head }]; tries.push([up === from ? down : (down.reverse() as Piece)]) }
+  const length = (t: Piece[]) => t.reduce((n, z) => n + Math.hypot(z[3].x - z[0].x, z[3].y - z[0].y) + Math.abs(z[1].x - z[0].x) * 0.1, 0)
+  let best: { pieces: Piece[]; hits: number; cost: number } | undefined
+  for (const pieces of tries) {
+    const hits = crossed(pieces, from, to, others, half), cost = hits * 10_000 + length(pieces) + pieces.length * 6
+    if (!best || cost < best.cost) best = { pieces, hits, cost }
+  }
+  const xy = (v: Point) => `${v.x.toFixed(1)} ${v.y.toFixed(1)}`
+  return { d: `M${xy(best!.pieces[0]![0])}${best!.pieces.filter(z => Math.hypot(z[3].x - z[0].x, z[3].y - z[0].y) > 0.5).map(z => ` C${xy(z[1])} ${xy(z[2])} ${xy(z[3])}`).join('')}`, hits: best!.hits }
 }
 
 /** Pairs of name plates that would touch. */
-export function overlaps(cells: Map<string, Cell>, w = PLATE + 8, h = 118): [string, string][] {
+export function overlaps(cells: Map<string, Cell>, w = PLATE + 8, h = 118, row = ROW): [string, string][] {
   const all = [...cells]
   const out: [string, string][] = []
   all.forEach(([a, p], i) => all.slice(i + 1).forEach(([b, q]) => {
-    if (Math.abs(p.col - q.col) * COL < w && Math.abs(p.row - q.row) * ROW < h) out.push([a, b])
+    if (Math.abs(p.col - q.col) * COL < w && Math.abs(p.row - q.row) * row < h) out.push([a, b])
   }))
   return out
 }

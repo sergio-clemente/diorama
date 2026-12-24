@@ -89,6 +89,7 @@ svg.fill { left: -18%; width: 136%; height: 100%; }
 .plate b { font-family: var(--display); font-size: 17px; line-height: 1.22; font-weight: 700; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-wrap: balance; }
 .plate small { display: block; font-size: 14px; line-height: 1.35; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .node[data-type=milestone] .plate b { font-size: 18px; }
+.node[data-type=milestone] .mark:not(.pictured) + .plate { margin-top: -3px; }
 .node[data-type=milestone] .plate { background: var(--ink); color: var(--surface); }
 .node[data-type=milestone] .plate small { color: color-mix(in srgb, var(--surface) 82%, var(--ink)); }
 .node.selected .plate, .node.lit .plate { transform: scale(1.05); }
@@ -107,7 +108,7 @@ svg.fill { left: -18%; width: 136%; height: 100%; }
 
 /* A step's own drawing. It waits pale, and gains its colours when the step begins. */
 .mark.pictured { width: 138px; height: 100px; }
-.nodebutton:has(.pictured) { top: -70px; } .nodebutton:has(.pictured) .plate { margin-top: 0; }
+.nodebutton:has(.pictured) { top: -70px; } .nodebutton:has(.pictured) .plate { margin-top: 4px; }
 .picture { width: 138px; height: 100px; object-fit: contain; object-position: center bottom; transition: filter .9s var(--out), opacity .9s var(--out); }
 .node:is([data-state=planned], [data-state=skipped], [data-state=blocked]) .picture { filter: grayscale(1) contrast(.8) brightness(1.15); opacity: .62; }
 .badge { position: relative; place-self: end end; width: 28px; height: 28px; margin: 0 6px 5px 0; border-radius: 50%; display: grid; place-items: center; background: var(--state); color: var(--surface); border: 2.5px solid var(--surface); }

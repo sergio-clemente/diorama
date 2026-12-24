@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { COL, ROW, curve, layoutNodes, route, thread, trail, type Point } from '../../shared/layout'
+import { COL, ROW, layoutNodes, route, rowOf, thread, way, type Point, type Site } from '../../shared/layout'
 import type { Board, BoardNode } from '../../shared/types'
 import { steer, type Box, type Camera } from '../camera'
 import { Icon, STATE_ICON, type IconName } from '../ui/icons'
 import { useWords } from '../strings'
 
 export function placesOf(board: Board): Map<string, Point> {
-  return new Map([...layoutNodes(board)].map(([id, c]) => [id, { x: c.col * COL, y: c.row * ROW }]))
+  return new Map([...layoutNodes(board)].map(([id, c]) => [id, { x: c.col * COL, y: c.row * rowOf(board) }]))
 }
 export function boxOf(points: Point[]): Box {
   if (!points.length) return { x: -200, y: -120, w: 400, h: 240 }
@@ -60,14 +60,17 @@ export function World({ board, cam, selected, highlight, onSelect, onOpen, fade 
   const color = (track?: string) => board.tracks.find(x => x.id === track)?.color ?? look.palette.accent
   const byId = new Map(board.nodes.map(n => [n.id, n]))
   const lines = useMemo(() => {
-    const all = [...places]
+    const title = (n: BoardNode) => (n.title.length > 18 ? 2 : 1)
+    const all = board.nodes.map(n => [n.id, { ...places.get(n.id)!, picture: !!n.picture, big: n.type === 'milestone', lines: title(n) }] as const)
+    const drawings = board.nodes.some(n => n.picture)
+    const sites = new Map<string, Site>(all)
     return board.edges.flatMap(e => {
-      const a = places.get(e.from), b = places.get(e.to)
+      const a = sites.get(e.from), b = sites.get(e.to)
       if (!a || !b) return []
       const others = all.filter(([id]) => id !== e.from && id !== e.to).map(([, p]) => p)
-      return [{ ...e, d: look.edge === 'transit' ? route(a, b, others) : look.edge === 'thread' ? thread(a, b) : look.edge === 'trail' ? trail(a, b) : curve(a, b) }]
+      return [{ ...e, d: look.edge === 'transit' && !drawings ? route(a, b, others) : look.edge === 'thread' ? thread(a, b) : way(a, b, others, look.edge === 'transit' ? 'rails' : look.edge).d }]
     })
-  }, [board.edges, places, look.edge])
+  }, [board.nodes, board.edges, places, look.edge])
 
   useLayoutEffect(() => {
     const el = host.current!
@@ -97,7 +100,7 @@ export function World({ board, cam, selected, highlight, onSelect, onOpen, fade 
           {lines.map(e => {
             const to = byId.get(e.to)!, from = byId.get(e.from)!
             const past = from.state === 'done' && ['done', 'working', 'waiting', 'failed'].includes(to.state)
-            return <g key={e.id} className={`${look.edge} ${past ? 'past' : 'ahead'} ${lit && !(lit.has(e.from) && lit.has(e.to)) ? 'dim' : ''}`} style={{ color: color(e.track ?? to.track) }}><path className="bed" d={e.d} /><path className="rail" d={e.d} /></g>
+            return <g key={e.id} data-from={e.from} data-to={e.to} className={`${look.edge} ${past ? 'past' : 'ahead'} ${lit && !(lit.has(e.from) && lit.has(e.to)) ? 'dim' : ''}`} style={{ color: color(e.track ?? to.track) }}><path className="bed" d={e.d} /><path className="rail" d={e.d} /></g>
           })}
         </svg>
         {look.traveller !== 'none' && !fade && lines.filter(e => byId.get(e.to)!.state === 'working').map(e => (

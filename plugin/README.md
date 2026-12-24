@@ -14,6 +14,8 @@ A living picture of what Claude is planning and doing. Type `/diorama` and a win
 | `/diorama <task>` | Claude plans the task, draws it and waits for your approval before starting. |
 | `/diorama` | Claude turns the work in this conversation into a board, without stopping it. |
 
+Closed the window? The **Open Diorama board** button above the message box brings it back, with the same board. It is there once the conversation has a board, also after you resume it later.
+
 In the window: drag to move, scroll to zoom, `1` overview, `2` presentation, `F` see everything, `Esc` back, `F11` full screen, `Ctrl+Shift+M` small window, `Ctrl+Shift+R` put the interface back to normal.
 
 Three example boards are on the shelf (the button at the top left): a software project as a night transit map, a study as a naturalist’s journal, and a festival as an island.

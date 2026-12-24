@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { applyBoard, applyEvent, applyScene, applyUpdate, newBoard, progressOf, readScene, wordsFor } from '../src/shared/model'
-import { layoutNodes, overlaps, route, scale, thread } from '../src/shared/layout'
+import { COL, layoutNodes, overlaps, route, rowOf, scale, thread, way } from '../src/shared/layout'
 import { contrast } from '../src/shared/color'
 
 const base = () => applyBoard(newBoard('Trip', 1, 'trip'), {
@@ -38,6 +38,15 @@ describe('board', () => {
     expect(scale(0, 6)).toEqual([0, 1, 2, 3, 4, 5, 6])
     expect(scale(3, 47)).toEqual([5, 10, 15, 20, 25, 30, 35, 40, 45])
     expect(scale(0, 90000).length).toBeLessThan(11)
+  })
+  it('draws lines clear of every title and drawing, also past other steps, backwards and straight down', () => {
+    for (const picture of [true, false]) for (const kind of ['trail', 'curve', 'rails'] as const) {
+      const row = rowOf({ nodes: [{ picture: picture ? '<svg/>' : undefined }], look: {} })
+      const sites = Array.from({ length: 12 }, (_, i) => ({ x: (i % 4) * COL, y: Math.floor(i / 4) * row, picture, lines: 2 }))
+      const bad: string[] = []
+      sites.forEach((a, i) => sites.forEach((b, j) => { if (i !== j && way(a, b, sites.filter(s => s !== a && s !== b), kind).hits) bad.push(`${i}-${j}`) }))
+      expect({ picture, kind, bad }).toEqual({ picture, kind, bad: [] })
+    }
   })
   it('drops a thread between columns, never across a card', () => {
     const d = thread({ x: 0, y: 0 }, { x: 244, y: 176 })

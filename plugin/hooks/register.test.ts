@@ -8,7 +8,7 @@ interface Options { open?: boolean; board?: boolean; launch?: number; lines?: st
 
 /** The world beneath the mod: the window's file and server, and the engine's answers. */
 function world(on: On, o: Options = {}) {
-  const seen = { posts: [] as { path: string; body: any; headers: any }[], tools: [] as string[], prompts: [] as any[], runs: [] as string[][] }
+  const seen = { posts: [] as { path: string; body: any; headers: any }[], tools: [] as string[], prompts: [] as any[], runs: [] as string[][], toasts: [] as string[] }
   let isOpen = o.open ?? false
   const clock = mock.clock(on)
   mock.env(on, { USERPROFILE: 'C:/Users/p' })
@@ -21,6 +21,7 @@ function world(on: On, o: Options = {}) {
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('agent.spawn', () => ({ model: 'm', agentId: 'a1' }) as any)
   on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', (_, e: any) => { seen.toasts.push(JSON.stringify(e)); return { value: undefined } as any })
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('tool.register', (_, e: any) => { seen.tools.push(e.name); return { value: { tool: e.name } as any } })
   on('agent.register', (_, e: any) => ({ value: { agent: e.name } as any }))
@@ -33,6 +34,7 @@ function world(on: On, o: Options = {}) {
     return { value: { exitCode, stdout: '', stderr: '' } } as any
   })
   on('http.fetch', async (_, e) => {
+    if (!isOpen) throw new Error('refused')
     const { pathname } = new URL(e.url)
     const ok = (v: unknown) => ({ value: { status: 200, ok: true, headers: {}, text: typeof v === 'string' ? v : JSON.stringify(v) } })
     if (pathname === '/v1/hello') return ok({ version: 1, board: o.board ?? false })
@@ -40,8 +42,9 @@ function world(on: On, o: Options = {}) {
     seen.posts.push({ path: pathname, body: JSON.parse(String(e.init?.body ?? 'null')), headers: e.init?.headers })
     return ok(pathname === '/v1/call' ? o.reply ?? { text: 'Noted.' } : {})
   })
-  return { seen, clock }
+  return { seen, clock, close: () => { isOpen = false } }
 }
+const band = ($: any, surface = 'desktop') => $.ui.mount({ plugin: 'diorama', component: 'AbovePrompt', requestId: 'band', surface, props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 80, scroll: { offset: 0, bodyRows: 12 }, view: {} } })
 const start = ($: any) => $.session.start({ cwd: 'C:/p', surface: 'desktop', isInteractive: true })
 const events = (seen: any) => seen.posts.filter((p: any) => p.path === '/v1/events').flatMap((p: any) => p.body.events)
 
@@ -56,7 +59,7 @@ test('a session that never types the command costs nothing: no tools, no program
 test('/diorama with a task opens the window, offers the tools and asks for a plan first', async ($, on) => {
   const { seen, clock } = world(on)
   await start($)
-  const run = $.command.run({ command: 'diorama', args: 'Launch the bakery' })
+  const run = $.command.run({ command: 'diorama', args: 'Launch the bakery' } as any)
   await clock.advance(1000)
   expect((await run).text).toContain('Diorama is open')
   expect(seen.runs[0]!.at(-1)).toContain('launch.mjs')
@@ -70,7 +73,7 @@ test('/diorama with a task opens the window, offers the tools and asks for a pla
 test('/diorama during work does not stop it, and a second one only brings the window back', async ($, on) => {
   const { seen, clock } = world(on, { open: true })
   await start($)
-  await $.command.run({ command: 'diorama', args: '' })
+  await $.command.run({ command: 'diorama', args: '' } as any)
   expect(seen.runs).toEqual([])
   await clock.advance(100)
   expect(seen.prompts[0].text).toContain('Do not stop the work')
@@ -80,10 +83,10 @@ test('/diorama during work does not stop it, and a second one only brings the wi
 test('nothing is downloaded before the user says so; then the first wish goes ahead by itself', async ($, on) => {
   const { seen, clock } = world(on, { launch: 3 })
   await start($)
-  const first = await $.command.run({ command: 'diorama', args: 'Plan the trip' })
+  const first = await $.command.run({ command: 'diorama', args: 'Plan the trip' } as any)
   expect(first.text).toContain('120 MB'); expect(first.text).toContain('/diorama install')
   expect(seen.runs.some(r => r.includes('install'))).toBe(false); expect(seen.prompts).toEqual([])
-  const second = $.command.run({ command: 'diorama', args: 'install' })
+  const second = $.command.run({ command: 'diorama', args: 'install' } as any)
   await clock.advance(1000)
   expect((await second).text).toContain('Diorama is open')
   await clock.advance(100)
@@ -127,6 +130,54 @@ test('a closed window is said once, and the work goes on', async ($, on) => {
   const r = await $.tool.run({ tool: 'mcp__diorama__update', tool_use_id: 'u', updates: [] } as any) as any
   await clock.advance(10)
   expect(r.result).toContain('Carry on with the work without the board')
+})
+
+test('the chat has no button until there is a board, then one on every surface', async ($, on) => {
+  world(on, { open: true })
+  await start($)
+  await $.command.run({ command: 'diorama', args: '' } as any)
+  let ui = await band($)
+  expect(await ui.find({ type: 'Button' })).toBeFalsy()
+  await ui.unmount()
+  await $.tool.run({ tool: 'mcp__diorama__board', tool_use_id: 'u', title: 'Bakery' } as any)
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile']) {
+    ui = await band($, surface)
+    expect((await ui.find({ type: 'Button' }))?.text).toContain('Open Diorama board')
+    await ui.unmount()
+  }
+})
+
+test('the button opens a closed window with the same board; Claude hears of it with the next message, not before', async ($, on) => {
+  const { seen, clock, close } = world(on, { open: true, board: true })
+  await start($)
+  const ui = await band($)
+  close()
+  const said = await $.tool.run({ tool: 'mcp__diorama__update', tool_use_id: 'u', updates: [] } as any) as any
+  expect(said.result).toContain('closed the Diorama window')
+  const pressed = ui.press({ key: 'open-board' })
+  await clock.advance(1000)
+  await pressed
+  expect(seen.runs.length).toBe(1)
+  expect(seen.posts.at(-1)).toMatchObject({ path: '/v1/open', body: { session: 's1', fresh: false } })
+  expect(seen.prompts).toEqual([])
+  expect((await ui.find({ type: 'Button' }))?.text).toContain('Open Diorama board')
+  await ui.unmount()
+  await $.prompt.submit({ text: 'go on' } as any); await $.prompt.submit({ text: 'and on' } as any)
+  expect(seen.prompts[0].context.join()).toContain('opened the Diorama window again')
+  expect(seen.prompts[1].context ?? []).toEqual([])
+})
+
+test('a button that cannot open the window says why, and can be pressed again', async ($, on) => {
+  const { seen, clock, close } = world(on, { open: true, board: true, launch: 3 })
+  await start($)
+  const ui = await band($)
+  close()
+  const pressed = ui.press({ key: 'open-board' })
+  await clock.advance(1000)
+  await pressed
+  expect(seen.toasts[0]).toContain('/diorama install')
+  expect((await ui.find({ type: 'Button' }))?.text).toContain('Open Diorama board')
+  await ui.unmount()
 })
 
 test('words never carry a command or a path', async () => {

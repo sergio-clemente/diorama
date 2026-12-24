@@ -1,3 +1,4 @@
+import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { LinkFile, Reply, SessionEvent } from '../types'
 import { ask, parseLine, readLink } from './link'
@@ -9,6 +10,9 @@ const BATCH_MS = 150
 /** A stream may live ten minutes; it is opened again before that. */
 const STREAM_MS = 9 * 60_000
 
+const hasBoard = atom({ plugin: 'diorama', key: 'hasBoard' } as const, false)
+const isOpening = atom({ plugin: 'diorama', key: 'isOpening' } as const, false)
+
 /** This session's side of the link. Nothing here runs, and nothing is sent, until the user has typed `/diorama`. */
 const my = {
   session: '', on: false, link: null as LinkFile | null, gen: 0,
@@ -17,6 +21,8 @@ const my = {
   busy: false, agents: new Set<string>(), offered: false,
   /** What the user asked for while the window's runtime was missing. */
   waiting: undefined as string | undefined,
+  /** Claude was told that the window is closed; `back` once the user has opened it again and Claude does not know yet. */
+  closed: false, back: false,
 }
 
 // --- the window ------------------------------------------------------------------------------------------------------
@@ -122,6 +128,23 @@ async function join($: Engine, link: LinkFile): Promise<void> {
   void listen($).catch(() => undefined)
 }
 
+/** From now on the chat has a button that opens the board. */
+async function keepButton($: Engine): Promise<void> {
+  if (!(await read($, hasBoard))) await update($, hasBoard, () => true, { lasts: 'transcript' })
+}
+/** The button in the chat: the window comes back with this conversation's board, or to the front if it is open. */
+async function reopen($: Engine): Promise<void> {
+  if (await read($, isOpening)) return
+  await update($, isOpening, () => true)
+  try {
+    const opened = await openWindow($)
+    if ('problem' in opened) return void $.ui.toast(opened.problem === 'missing' ? 'The Diorama window is not set up on this computer. Type /diorama install.' : PROBLEMS[opened.problem].replaceAll('`', ''))
+    await ask($, opened.link, '/v1/open', { session: my.session, fresh: false })
+    await join($, opened.link)
+    if (my.closed) { my.closed = false; my.back = true }
+  } finally { await update($, isOpening, () => false) }
+}
+
 const NAMES = TOOLS.map(t => `mcp__diorama__${t.name}`).join(',')
 export function promptFor(task: string, root: string): string {
   const start = `Read ${root}/guide/GUIDE.md, then load the board's tools with ToolSearch: "select:${NAMES}".`
@@ -140,7 +163,7 @@ async function begin($: Engine, task: string): Promise<{ text: string }> {
   const again = !task && hello?.board === true
   await ask($, opened.link, '/v1/open', { session: my.session, title: task.slice(0, 90), fresh: !!task })
   await join($, opened.link)
-  if (again) return { text: 'The board is open.' }
+  if (again) { await keepButton($); return { text: 'The board is open.' } }
   const text = promptFor(task, $.plugin.root)
   try {
     await $.prompt.submit({ text, asUser: true, consent: task ? `Typed /diorama ${task}`.slice(0, 4000) : 'Typed /diorama' })
@@ -159,7 +182,7 @@ export const register: Register = on => {
     // A session that already had a board, resumed: it joins again by itself, if the window is open.
     const link = await readLink($)
     const hello = link && (await ask($, link, `/v1/hello?session=${encodeURIComponent(my.session)}`, undefined, 800))
-    if (link && hello?.board === true) await join($, link)
+    if (link && hello?.board === true) { await join($, link); await keepButton($) }
     return r
   })
 
@@ -194,10 +217,25 @@ export const register: Register = on => {
       const link = await reach($)
       if (link) { my.link = link; void listen($).catch(() => undefined); reply = (await ask($, link, '/v1/call', body, 40_000)) as Reply | null }
     }
-    if (!reply) return { result: 'The user closed the Diorama window. Carry on with the work without the board, and do not call these tools again unless they type /diorama.' }
+    if (!reply) {
+      my.closed = true
+      return { result: 'The user closed the Diorama window. Carry on with the work without the board, and do not call these tools again until you are told that they opened it again.' }
+    }
+    if (known.name === 'board' && !reply.isError) await keepButton($)
     const words = String(reply.text ?? '')
     if (!reply.image) return { result: words, ...(reply.isError ? { isError: true } : {}) }
     return { result: words, content: [{ type: 'text', text: words }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: reply.image } }] }
+  })
+
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.props.hasSurvey || e.props.view.agentId !== undefined || !(await read($, hasBoard))) return next(e)
+    const { Box, Button } = $.ui.resolve(e)
+    return <Box><Button key="open-board" label={(await read($, isOpening)) ? 'Opening Diorama…' : 'Open Diorama board'} onPress={() => reopen($)} /></Box>
+  })
+  on('prompt.submit', async ($, e, next) => {
+    if (!my.back) return next(e)
+    my.back = false
+    return next({ ...e, context: [...(e.context ?? []), 'The user opened the Diorama window again. Bring its board up to date with `update`, and keep it so while you work.'] })
   })
 
   on('turn.start', async ($, e, next) => {

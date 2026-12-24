@@ -17,9 +17,21 @@ The board is how the user sees the work: what the plan is, what is happening, wh
 - `type`: `step`, `milestone` (something the user would celebrate), `decision` (a choice made, and why), `question` (theirs to answer), `finding`, `output` (a file, a page, a result).
 - `state`: `planned`, `working`, `waiting` (for the user), `blocked`, `done`, `failed`, `skipped`. **Say `done` only after you checked it.** An agent that ends does not finish its step: you do, once you have looked at its work.
 - Titles are short and plain (under 44 characters), and say what is achieved: "Take a payment safely", not "PaymentService implementation". `text` is one or two sentences a newcomer understands.
-- `at: { col, row }` sets places by hand. Left out, the board places nodes by their edges. Place them yourself when the shape says something, such as two strands that meet in a milestone.
+- `at: { col, row }` sets places by hand. Left out, the board places nodes by their edges. Place them yourself when the shape says something, such as two strands that meet in a milestone. See "Room for every step".
 - `picture` is your own small drawing for the step (see `look.md`). It is worth it when the subject has things to draw.
 - `edges` mean "leads to". `track` colours a strand of work; two to five tracks.
+
+## Room for every step
+
+A step is a picture with its title on a sign under it, and lines run beside the pictures. Nothing may cover anything else: not a title a picture, not a title a line. The board draws lines around the steps, but it needs the room:
+
+- **Whole columns and whole rows.** Steps in one column are at least 1 row apart, steps in one row at least 1 column apart. On a `ground` drawing, leave 1.1 rows.
+- **Follow the flow.** `edges` go left to right, to the next column. Put a step that leads to another in an earlier column, not straight above or below it.
+- **No step in the way.** When a line skips a column, leave its row free there. Two strands that run side by side get a row each.
+- **Short titles.** Under 30 characters they fit on one or two lines of the sign. The detail goes in `text`.
+- **Few lines.** Draw the edge that matters. When A leads to B and B to C, leave out A to C.
+
+The answer to `board` names every title, picture and line that still meet. Fix them all before you show the board.
 
 ## The presentation
 

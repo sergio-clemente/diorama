@@ -60,6 +60,23 @@ const parts = {
   },
   journal: s => whole(s, journal),
   island: s => whole(s, island),
+  /** Plans that are hard to draw, in each style of line: every title and picture stays clear. */
+  async room(s) {
+    const pic = '<svg viewBox="0 0 138 100"><path d="M10 100V20H128V100Z" fill="#8a7"/></svg>'
+    const nodes = Array.from({ length: 9 }, (_, i) => ({ id: `n${i}`, title: ['Ask the whole town first', 'Paint', 'Build a very long wooden bridge'][i % 3], picture: pic, at: { col: i % 3, row: Math.floor(i / 3) } }))
+    const edges = [[0, 1], [0, 2], [0, 4], [0, 8], [1, 5], [3, 5], [3, 1], [6, 2], [6, 7], [4, 7], [2, 8], [7, 5]].map(([a, b]) => ({ from: `n${a}`, to: `n${b}` }))
+    for (const [node, edge] of [['station', 'trail'], ['card', 'curve'], ['station', 'transit']]) {
+      const r = await s.call('board', { title: 'Room', look: { node, edge }, nodes, edges })
+      assert.doesNotMatch(r.text, /runs through|covers the/, `${edge}: ${r.text}`)
+      await s.wait(300); await s.shot(`room-${edge}`)
+      if (edge === 'transit') continue
+      const plain = await s.call('board', { look: { node, edge }, nodes: nodes.map(n => ({ id: n.id, picture: null })), edges })
+      assert.doesNotMatch(plain.text, /runs through|covers the/, `plain ${edge}: ${plain.text}`)
+      await s.wait(300); await s.shot(`room-plain-${edge}`)
+    }
+    const r = await s.call('board', { nodes: [{ id: 'n4', at: { col: 1, row: 0.5 } }] })
+    assert.match(r.text, /n1, n4: The title of one covers|n4, n1: The title of one covers/)
+  },
   async sealed(s) {
     await s.call('board', small)
     const html = `<p>x</p><script>(async()=>{const out=[];

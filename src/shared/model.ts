@@ -1,5 +1,5 @@
 import { contrast, isHex } from './color'
-import { PLATE, layoutNodes, layoutParts, overlaps } from './layout'
+import { PLATE, layoutNodes, layoutParts, overlaps, rowOf } from './layout'
 import {
   FONTS, NODE_TYPES, NOTE_KINDS, PART_KINDS, SCENE_KINDS, STATES, VIEWS,
   type AgentOnBoard, type Board, type BoardNode, type Feedback, type Issue, type Look, type NodeState, type Note, type Scene, type Stop, type ViewId,
@@ -120,7 +120,7 @@ export function checkBoard(b: Board): Issue[] {
   need(muted, surface, 4.5, 'look.palette.muted', 'Quiet text on panels')
   const sky = b.look.backdrop.find(l => l.kind === 'sky')
   if (sky?.kind === 'sky') for (const c of sky.colors.slice(0, -1)) need(onSky, c, 3, 'look.palette.onSky', `Text on the sky colour ${c}`)
-  for (const [a, c] of overlaps(layoutNodes(b), PLATE + 8, b.look.node === 'note' || b.nodes.some(n => n.picture) ? 150 : 118)) out.push({ level: 'fix', where: `${a}, ${c}`, text: 'These two sit on top of each other. Give one another `at`.' })
+  for (const [a, c] of overlaps(layoutNodes(b), PLATE + 8, b.look.node === 'note' ? 156 : b.nodes.some(n => n.picture) ? 184 : 148, rowOf(b))) out.push({ level: 'fix', where: `${a}, ${c}`, text: 'The title of one covers the picture or title of the other. Give one another `at`: a whole column or a whole row away.' })
   for (const n of b.nodes) {
     if (n.title.length > 44) out.push({ level: 'fix', where: n.id, text: 'The title is long for its plate. Keep it under 44 characters and move the rest to `text`.' })
     if (n.scene && !b.scenes[n.scene]) out.push({ level: 'hint', where: n.id, text: `Its scene "${n.scene}" has not arrived yet.` })

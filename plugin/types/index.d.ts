@@ -1,4 +1,4 @@
-/** What the mod and the Diorama window say to each other, version 1. The mod keeps no `$.state`. */
+/** What the mod and the Diorama window say to each other, version 1. */
 export interface LinkFile { version: 1; port: number; token: string }
 export type SessionEvent =
   | { kind: 'busy'; on: boolean }
@@ -10,3 +10,10 @@ export type SessionEvent =
 export interface Reply { text: string; image?: string; isError?: boolean }
 /** Something the user said on the board. `now`: do not wait for the turn to end. */
 export interface FromBoard { text: string; now: boolean }
+
+declare module 'claude-code' {
+  interface PluginState {
+    /** `hasBoard`: this conversation has a board, so the chat offers to open it. It stays with the conversation. */
+    diorama: { hasBoard: boolean; isOpening: boolean }
+  }
+}

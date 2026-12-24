@@ -89,12 +89,12 @@ function settle(cells, fixed) {
 }
 function layoutNodes(board) {
   const rank = ranks(board.nodes.map((n2) => n2.id), board.edges);
-  const rowOf = new Map(board.tracks.map((t, i) => [t.id, i]));
+  const rowOf2 = new Map(board.tracks.map((t, i) => [t.id, i]));
   const cells = /* @__PURE__ */ new Map();
   const fixed = /* @__PURE__ */ new Set();
   board.nodes.forEach((n2) => {
     if (n2.at) fixed.add(n2.id);
-    cells.set(n2.id, n2.at ?? { col: rank.get(n2.id) ?? 0, row: rowOf.get(n2.track ?? "") ?? 0 });
+    cells.set(n2.id, n2.at ?? { col: rank.get(n2.id) ?? 0, row: rowOf2.get(n2.track ?? "") ?? 0 });
   });
   settle(cells, fixed);
   return cells;
@@ -120,11 +120,12 @@ function layoutParts(scene) {
   settle(cells, fixed);
   return cells;
 }
-function overlaps(cells, w = PLATE + 8, h = 118) {
+var rowOf = (b) => !b.look.ground && b.nodes.some((n2) => n2.picture) ? 216 : ROW;
+function overlaps(cells, w = PLATE + 8, h = 118, row = ROW) {
   const all = [...cells];
   const out = [];
   all.forEach(([a, p], i) => all.slice(i + 1).forEach(([b, q]) => {
-    if (Math.abs(p.col - q.col) * COL < w && Math.abs(p.row - q.row) * ROW < h) out.push([a, b]);
+    if (Math.abs(p.col - q.col) * COL < w && Math.abs(p.row - q.row) * row < h) out.push([a, b]);
   }));
   return out;
 }
@@ -279,7 +280,7 @@ function checkBoard(b) {
   need(muted, surface, 4.5, "look.palette.muted", "Quiet text on panels");
   const sky = b.look.backdrop.find((l) => l.kind === "sky");
   if (sky?.kind === "sky") for (const c of sky.colors.slice(0, -1)) need(onSky, c, 3, "look.palette.onSky", `Text on the sky colour ${c}`);
-  for (const [a, c] of overlaps(layoutNodes(b), PLATE + 8, b.look.node === "note" || b.nodes.some((n2) => n2.picture) ? 150 : 118)) out.push({ level: "fix", where: `${a}, ${c}`, text: "These two sit on top of each other. Give one another `at`." });
+  for (const [a, c] of overlaps(layoutNodes(b), PLATE + 8, b.look.node === "note" ? 156 : b.nodes.some((n2) => n2.picture) ? 184 : 148, rowOf(b))) out.push({ level: "fix", where: `${a}, ${c}`, text: "The title of one covers the picture or title of the other. Give one another `at`: a whole column or a whole row away." });
   for (const n2 of b.nodes) {
     if (n2.title.length > 44) out.push({ level: "fix", where: n2.id, text: "The title is long for its plate. Keep it under 44 characters and move the rest to `text`." });
     if (n2.scene && !b.scenes[n2.scene]) out.push({ level: "hint", where: n2.id, text: `Its scene "${n2.scene}" has not arrived yet.` });
