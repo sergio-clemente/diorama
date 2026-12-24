@@ -37,8 +37,23 @@ svg.fill { left: -18%; width: 136%; height: 100%; }
 .skybutton[aria-pressed=true] { background: var(--surface); color: var(--ink); }
 .skybutton:active, .button:active, .iconbutton:active { transform: scale(.97); }
 
+/* The board's journeys: signs under its name, one for each page. */
+.journeys { position: absolute; left: 12px; top: 50px; max-width: calc(100% - 24px); display: flex; gap: 6px; z-index: 19; color: var(--on-sky); }
+.sign { display: flex; align-items: center; gap: 8px; min-width: 0; height: 38px; padding: 0 14px 0 9px; border-radius: calc(var(--corner) * .7); background: color-mix(in srgb, var(--on-sky) 15%, transparent); font-size: 14px; transition: background-color .16s, color .16s, transform .14s ease-out; }
+.sign:active { transform: scale(.97); } .sign:disabled { opacity: .35; transform: none; }
+.sign b { font-weight: 650; max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .sign small { font-size: 13px; white-space: nowrap; color: color-mix(in srgb, currentColor 78%, transparent); }
+.sign[aria-current=page] { background: var(--surface); color: var(--ink); } .sign.step { padding: 0; width: 38px; justify-content: center; flex: none; }
+.ring { position: relative; width: 22px; height: 22px; flex: none; display: grid; place-items: center; } .ring > * { grid-area: 1 / 1; }
+.ring circle { fill: none; stroke-width: 3; stroke: currentColor; } .ring .rest { opacity: .28; } .ring .part { transform: rotate(-90deg); transform-origin: center; transition: stroke-dasharray .5s var(--out); }
+.ring > i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.ring[data-state=waiting] { border-radius: 50%; background: var(--state); color: #fff; } .ring[data-state=waiting] > svg:first-child { display: none; }
+.journeys ul { position: absolute; left: 0; top: 46px; min-width: 280px; max-width: 100%; max-height: 60vh; overflow: auto; padding: 8px; display: grid; gap: 2px; } .journeys li button { width: 100%; display: flex; align-items: center; gap: 11px; padding: 8px 10px; border-radius: 9px; } .journeys li [aria-current=page] { background: color-mix(in srgb, var(--ink) 9%, var(--surface)); }
+.journeys li b, .journeys li small { display: block; line-height: 1.35; } .journeys li small { font-size: 13px; color: var(--muted); } .away { position: fixed; inset: 0; } .journeys > :not(.away) { z-index: 1; }
+.turned { animation: turn .38s var(--out); } @keyframes turn { from { opacity: 0; transform: translateX(calc(var(--from) * 56px)); } }
+
 /* World: it fades out where the title bar and the caption are, so words never lie on top of words. */
-.stagehost, .mapscene { --l: 0px; mask-image: linear-gradient(to bottom, transparent 46px, #000 66px), linear-gradient(to right, transparent var(--l), #000 calc(var(--l) + 46px)); mask-composite: intersect; }
+.stagehost, .mapscene { --l: 0px; mask-image: linear-gradient(to bottom, transparent var(--t, 46px), #000 calc(var(--t, 46px) + 20px)), linear-gradient(to right, transparent var(--l), #000 calc(var(--l) + 46px)); mask-composite: intersect; }
+.app[data-pages=true] :is(.stagehost, .mapscene) { --t: 92px; } .app[data-pages=true] .listview { top: 104px; max-height: calc(100% - 124px); }
 .app[data-caption=true]:not(.narrow) :is(.stagehost, .mapscene) { --l: 396px; }
 .app:not(.narrow):not([data-caption=true]) .stagehost { --l: -50px; } .narrow :is(.stagehost, .mapscene) { --l: -50px; }
 .stagehost, .mapscene, .scenestage { position: absolute; inset: 0; overflow: hidden; }
@@ -203,7 +218,7 @@ svg.fill { left: -18%; width: 136%; height: 100%; }
 [aria-current=step] + .stoptitle { color: var(--ink); font-weight: 700; } ol[data-wide=false] .stoptitle { left: -90px; right: -90px; white-space: nowrap; display: block; }
 .chapter { position: absolute; top: 8px; left: 50%; margin-left: -9px; font-size: 13px; font-weight: 700; white-space: nowrap; z-index: 1; }
 .trail { position: absolute; left: 44px; top: 60px; z-index: 17; } .trail .button { background: var(--surface); }
-.idle { cursor: none; } .idle .strip { transform: translateY(130%); opacity: 0; } .idle .titlebar { opacity: 0; transition: opacity .3s; }
+.idle { cursor: none; } .idle .strip { transform: translateY(130%); opacity: 0; } .idle :is(.titlebar, .journeys) { opacity: 0; transition: opacity .3s; }
 
 /* Inside a step */
 .zone { position: absolute; border-radius: 26px; background: color-mix(in srgb, var(--surface) 17%, transparent); border: 2px solid color-mix(in srgb, var(--on-sky) 38%, transparent); } .zone span { position: absolute; left: 18px; top: -13px; padding: 1px 11px; border-radius: 8px; background: var(--tag); color: var(--ink); font-size: 14px; font-weight: 700; white-space: nowrap; }
@@ -257,17 +272,18 @@ svg.fill { left: -18%; width: 136%; height: 100%; }
 @media (hover: hover) and (pointer: fine) {
   .skybutton:hover { background: color-mix(in srgb, var(--on-sky) 18%, transparent); } .skybutton[aria-pressed=true]:hover { background: var(--surface); }
   .button:hover { background: color-mix(in srgb, var(--ink) 16%, var(--surface)); } .button.main:hover, .button[aria-pressed=true]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+  .sign:not([aria-current]):not(:disabled):hover { background: color-mix(in srgb, var(--on-sky) 26%, transparent); } .journeys li button:hover { background: color-mix(in srgb, var(--ink) 8%, var(--surface)); }
   .iconbutton:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 10%, var(--surface)); color: var(--ink); }
   .progress li button:hover, .timerow:hover, .ticket:hover, .leaf:not(:disabled):hover { background: color-mix(in srgb, var(--ink) 8%, var(--surface)); }
   .nodebutton:hover .plate { transform: translateY(-2px); } .peek:hover { transform: scale(1.14); } .partbutton:hover > svg { transform: scale(1.08); } .strip li button:hover i { transform: scale(1.3); }
 }
 @media (prefers-reduced-motion: reduce) {
   .traveller, .parcel, .breath { animation: none; } .traveller { offset-distance: 50%; } .parcel { offset-distance: 50%; } .breath { opacity: .5; transform: scale(1.3); }
-  .caption > *, .margin .note, .barrow i, .trace { animation-name: fadein; } @keyframes fadein { from { opacity: 0; } }
+  .turned, .caption > *, .margin .note, .barrow i, .trace { animation-name: fadein; } @keyframes fadein { from { opacity: 0; } }
   .inspector, .shelf, .toast, .strip, .plate, .framed { transition: opacity .2s; }
 }
 
 /* A round, heavy face needs less weight and more air than the others. */
 [data-face=fredoka] :is(.caption h1, .panel h2, .plate b, .parttitle, .boardname) { font-weight: 600; letter-spacing: .002em; }
 
-.narrow .caption::before { content: ''; position: absolute; inset: -46px -44px -140px; z-index: -1; background: linear-gradient(transparent, color-mix(in srgb, var(--ink) 82%, transparent) 46px); }
+.narrow .caption::before { content: ''; position: absolute; inset: -46px -44px -140px; z-index: -1; background: linear-gradient(transparent, color-mix(in srgb, var(--veil) 82%, transparent) 46px); }

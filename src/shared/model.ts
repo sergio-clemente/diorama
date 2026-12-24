@@ -1,8 +1,9 @@
 import { contrast, isHex } from './color'
 import { PLATE, layoutNodes, layoutParts, overlaps, rowOf } from './layout'
+import { pagesOf, settleJourneys, stopsBy } from './journeys'
 import {
   FONTS, NODE_TYPES, NOTE_KINDS, PART_KINDS, SCENE_KINDS, STATES, VIEWS,
-  type AgentOnBoard, type Board, type BoardNode, type Feedback, type Issue, type Look, type NodeState, type Note, type Scene, type Stop, type ViewId,
+  type AgentOnBoard, type Board, type BoardNode, type Feedback, type Ground, type Issue, type Journey, type Look, type NodeState, type Note, type Scene, type Stop, type ViewId,
 } from './types'
 
 type Raw = Record<string, unknown>
@@ -33,7 +34,7 @@ export const DEFAULT_LOOK: Look = {
 
 export function newBoard(title: string, now: number, id = `${slug(title) ?? 'board'}-${now.toString(36).slice(-5)}`): Board {
   return {
-    id, title, look: DEFAULT_LOOK, tracks: [], nodes: [], edges: [], notes: [], story: [], scenes: {}, views: [], agents: [], asks: [], feedback: [], log: [],
+    id, title, look: DEFAULT_LOOK, journeys: [], tracks: [], nodes: [], edges: [], notes: [], story: [], scenes: {}, views: [], agents: [], asks: [], feedback: [], log: [],
     live: true, busy: true, createdAt: now, updatedAt: now,
   }
 }
@@ -69,6 +70,15 @@ function stamp(node: BoardNode, was: NodeState | undefined, now: number): BoardN
   return node
 }
 
+function ground(raw: unknown, was: Ground | undefined, where: string, issues: Issue[]): Ground | undefined {
+  if (raw === null) return undefined
+  const g = obj(raw), at = obj(g.at), size = obj(g.size), land = drawing(g.svg, 200_000)
+  const [col, row, cols, rows] = [at.col, at.row, size.cols, size.rows].map(num)
+  if (land && col !== undefined && row !== undefined && cols !== undefined && rows !== undefined) return { svg: land, at: { col, row }, size: { cols, rows } }
+  if (raw) issues.push({ level: 'fix', where, text: 'Write it as { svg: "<svg …>", at: { col, row }, size: { cols, rows } }.' })
+  return was
+}
+
 function look(raw: Raw, was: Look, issues: Issue[]): Look {
   const p = obj(raw.palette), t = obj(raw.type)
   const hex = (k: 'surface' | 'ink' | 'muted' | 'onSky' | 'accent') => {
@@ -91,10 +101,6 @@ function look(raw: Raw, was: Look, issues: Issue[]): Look {
     if (!ok) issues.push({ level: 'fix', where: 'look.backdrop', text: `A "${String(l.kind)}" layer was left out. Write each as { "kind": "sky", "colors": [...] } with hex colours.` })
     return ok
   }).map(l => (l.kind === 'svg' ? { ...l, svg: drawing(l.svg, 200_000) } : l)).slice(0, 10) as unknown as Look['backdrop']) : was.backdrop
-  const g = obj(raw.ground), gAt = obj(g.at), gSize = obj(g.size), land = drawing(g.svg, 200_000)
-  const placed = [gAt.col, gAt.row, gSize.cols, gSize.rows].map(num)
-  const ground = raw.ground === null ? undefined : land && placed.every(v => v !== undefined) ? { svg: land, at: { col: placed[0]!, row: placed[1]! }, size: { cols: placed[2]!, rows: placed[3]! } } : was.ground
-  if (raw.ground && ground === was.ground) issues.push({ level: 'fix', where: 'look.ground', text: 'Write it as { svg: "<svg …>", at: { col, row }, size: { cols, rows } }.' })
   return clean({
     name: str(raw.name, 60) ?? was.name,
     palette: clean({ surface: hex('surface'), ink: hex('ink'), muted: hex('muted'), onSky: hex('onSky'), accent: hex('accent'), part: isHex(p.part) ? p.part : was.palette.part, states: { ...was.palette.states, ...states } }),
@@ -104,7 +110,7 @@ function look(raw: Raw, was: Look, issues: Issue[]): Look {
     traveller: one(raw.traveller, ['train', 'dot', 'none'] as const, was.traveller),
     corner: Math.min(28, Math.max(0, num(raw.corner) ?? was.corner)),
     pace: Math.min(3, Math.max(0.5, num(raw.pace) ?? was.pace ?? 1)),
-    backdrop, ground,
+    backdrop, ground: ground(raw.ground, was.ground, 'look.ground', issues),
   })
 }
 
@@ -120,12 +126,20 @@ export function checkBoard(b: Board): Issue[] {
   need(muted, surface, 4.5, 'look.palette.muted', 'Quiet text on panels')
   const sky = b.look.backdrop.find(l => l.kind === 'sky')
   if (sky?.kind === 'sky') for (const c of sky.colors.slice(0, -1)) need(onSky, c, 3, 'look.palette.onSky', `Text on the sky colour ${c}`)
-  for (const [a, c] of overlaps(layoutNodes(b), PLATE + 8, b.look.node === 'note' ? 156 : b.nodes.some(n => n.picture) ? 184 : 148, rowOf(b))) out.push({ level: 'fix', where: `${a}, ${c}`, text: 'The title of one covers the picture or title of the other. Give one another `at`: a whole column or a whole row away.' })
+  const pages = pagesOf(b)
+  for (const { board: p } of pages) for (const [a, c] of overlaps(layoutNodes(p), PLATE + 8, p.look.node === 'note' ? 156 : p.nodes.some(n => n.picture) ? 184 : 148, rowOf(p))) out.push({ level: 'fix', where: `${a}, ${c}`, text: 'The title of one covers the picture or title of the other. Give one another `at`: a whole column or a whole row away.' })
   for (const n of b.nodes) {
     if (n.title.length > 44) out.push({ level: 'fix', where: n.id, text: 'The title is long for its plate. Keep it under 44 characters and move the rest to `text`.' })
     if (n.scene && !b.scenes[n.scene]) out.push({ level: 'hint', where: n.id, text: `Its scene "${n.scene}" has not arrived yet.` })
   }
-  if (b.nodes.length > 40) out.push({ level: 'hint', where: 'nodes', text: 'More than 40 nodes is hard to read. Fold small steps into `items`.' })
+  for (const p of pages) if (p.board.nodes.length > 40) out.push({ level: 'hint', where: pages.length > 1 ? `journey ${p.id}` : 'nodes', text: 'More than 40 nodes is hard to read. Fold small steps into `items`, or give work with an end of its own another journey.' })
+  if (pages.length > 1) {
+    if (!b.journeys?.length) out.push({ level: 'hint', where: 'journeys', text: `These steps form ${pages.length} journeys without a name, each on its own page. Name them: send \`journeys\` as { id, title }, and put \`journey\` on ${pages.map(p => `"${p.board.nodes[0]!.id}"`).join(' and ')}. The steps joined to these follow.` })
+    else for (const p of pages) if (!p.title) out.push({ level: 'fix', where: `journey ${p.id}`, text: `It has no name yet. It begins with "${p.board.nodes[0]?.title ?? 'nothing'}". Send \`journeys: [{ id: "${p.id}", title }]\`.` })
+    const home = new Map(pages.flatMap(p => p.board.nodes.map(n => [n.id, p.id] as const)))
+    for (const e of b.edges) if (home.get(e.from) !== home.get(e.to)) out.push({ level: 'fix', where: `edge ${e.from} to ${e.to}`, text: 'It joins two journeys, so it is not drawn. Remove it, or put both steps on one journey.' })
+    if (b.story.length) for (const p of pages) if (p.board.nodes.length >= 3 && !p.board.story.length) out.push({ level: 'hint', where: `journey ${p.id}`, text: 'It has no presentation of its own. Send its `story`; the other journeys keep theirs.' })
+  }
   return out
 }
 
@@ -148,6 +162,13 @@ export function applyBoard(b: Board, raw: Raw, now: number): { board: Board; iss
   next.goal = str(raw.goal, 500) ?? b.goal
   if (raw.look !== undefined) next.look = look(obj(raw.look), b.look, issues)
   if (Array.isArray(raw.views)) next.views = raw.views.filter((v): v is ViewId => VIEWS.includes(v as ViewId) && v !== 'overview' && v !== 'presentation').slice(0, 2)
+  /** What this call is about: new steps and stops without a journey of their own go there. */
+  const about = slug(raw.journey), gone = new Set(list(raw.journeys).filter(j => j.remove === true).map(j => slug(j.id)))
+  const named = list(raw.journeys)
+  next.journeys = merge(b.journeys ?? [], about && ![...(b.journeys ?? []), ...named].some(j => slug(j.id) === about) ? [...named, { id: about }] : named, (r, was) => {
+    const id = (r.id as string | undefined) ?? slug(r.title)
+    return id ? clean<Journey>({ id, title: str(r.title, 40) ?? was?.title, ground: ground(r.ground, was?.ground, `journey ${id}`, issues) }) : null
+  }).slice(0, 12)
   next.tracks = merge(b.tracks, list(raw.tracks), (r, was) => {
     const id = r.id as string | undefined
     if (!id) return null
@@ -164,6 +185,7 @@ export function applyBoard(b: Board, raw: Raw, now: number): { board: Board; iss
       type: one(r.type, NODE_TYPES, was?.type ?? 'step'),
       state: one(r.state, STATES, was?.state ?? 'planned'),
       text: str(r.text, 700) ?? was?.text,
+      journey: slug(r.journey) ?? was?.journey ?? (was ? undefined : about),
       track: slug(r.track) ?? was?.track,
       picture: r.picture === null ? undefined : picture ?? was?.picture,
       progress: num(r.progress) !== undefined ? Math.min(1, Math.max(0, num(r.progress)!)) : was?.progress,
@@ -173,25 +195,36 @@ export function applyBoard(b: Board, raw: Raw, now: number): { board: Board; iss
       items: Array.isArray(r.items) ? r.items.slice(0, 20).flatMap(i => { const text = str(typeof i === 'string' ? i : obj(i).text, 200); return text ? [{ text, ...(obj(i).done === true ? { done: true } : {}) }] : [] }) : was?.items,
       scene: slug(r.scene) ?? was?.scene,
     }), was?.state, now)
-  }).slice(0, 80)
+  }).filter(n => !n.journey || !gone.has(n.journey)).slice(0, 200)
   const ids = new Set(next.nodes.map(n => n.id))
   next.edges = merge(b.edges, list(raw.edges).map(e => ({ ...e, id: e.id ?? `${slug(e.from)}--${slug(e.to)}` })), (r, was) => {
     const [from, to] = [slug(r.from) ?? was?.from, slug(r.to) ?? was?.to]
     if (!from || !to || !ids.has(from) || !ids.has(to)) { issues.push({ level: 'fix', where: `edge ${String(r.from)} to ${String(r.to)}`, text: 'One end is not a node of this board.' }); return null }
     return clean({ id: r.id as string, from, to, track: slug(r.track) ?? was?.track, label: str(r.label, 40) ?? was?.label })
   }).filter(e => ids.has(e.from) && ids.has(e.to))
+  const settled = settleJourneys(next, b)
+  next.journeys = settled.board.journeys ?? []
+  next.nodes = settled.board.nodes
+  if (next.journeys.length > 1) for (const id of settled.lost) issues.push({ level: 'fix', where: id, text: `Which journey is it on? Send its \`journey\`: ${next.journeys.map(j => j.id).join(', ')}.` })
   next.notes = merge(b.notes, list(raw.notes), (r, was) => {
     const text = str(r.text, 320) ?? was?.text, on = str(r.on, 130) ?? was?.on
     if (!text || !on) return null
     return clean<Note>({ id: (r.id as string) ?? newId('note'), on, kind: one(r.kind, NOTE_KINDS, was?.kind ?? 'explain'), text, more: str(r.more, 1500) ?? was?.more, by: str(r.by, 50) ?? was?.by })
   })
+  if (gone.size) next.story = b.story.filter(s => !s.journey || !gone.has(s.journey))
   if (Array.isArray(raw.story)) {
-    next.story = list(raw.story).slice(0, 40).flatMap<Stop>((s, i) => {
+    const told = list(raw.story).slice(0, 40).flatMap<Stop>((s, i) => {
       const title = str(s.title, 90)
       if (!title) return []
-      return [clean<Stop>({ id: slug(s.id) ?? `stop-${i + 1}`, title, say: str(s.say, 600), chapter: str(s.chapter, 40), node: slug(s.node), scene: slug(s.scene), step: num(s.step), frame: Array.isArray(s.frame) ? s.frame.map(slug).filter((x): x is string => !!x) : undefined })]
+      return [clean<Stop>({ id: slug(s.id) ?? `stop-${i + 1}`, journey: slug(s.journey) ?? (slug(s.node) || slug(s.scene) || s.frame ? undefined : about), title, say: str(s.say, 600), chapter: str(s.chapter, 40), node: slug(s.node), scene: slug(s.scene), step: num(s.step), frame: Array.isArray(s.frame) ? s.frame.map(slug).filter((x): x is string => !!x) : undefined })]
     })
-    for (const s of next.story) if (s.node && !ids.has(s.node)) issues.push({ level: 'fix', where: `story ${s.id}`, text: `There is no node "${s.node}".` })
+    next.story = told
+    if (told.length && next.journeys.length > 1) {
+      // A journey's new presentation replaces its old one, and leaves those of the other journeys alone.
+      const of = stopsBy(next, told), was = stopsBy(next, b.story), kept = b.story.filter((_, i) => !of.includes(was[i]!)), taken = new Set(kept.map(s => s.id))
+      next.story = [...kept, ...told.map((s, i) => ({ ...s, journey: of[i]!, id: taken.has(s.id) ? `${of[i]}-${s.id}` : s.id }))]
+    }
+    for (const s of told) if (s.node && !ids.has(s.node)) issues.push({ level: 'fix', where: `story ${s.id}`, text: `There is no node "${s.node}".` })
   }
   return { board: next, issues: [...issues, ...checkBoard(next)] }
 }

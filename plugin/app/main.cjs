@@ -92,9 +92,10 @@ function layoutNodes(board) {
   const rowOf2 = new Map(board.tracks.map((t, i) => [t.id, i]));
   const cells = /* @__PURE__ */ new Map();
   const fixed = /* @__PURE__ */ new Set();
+  const rows = board.nodes.flatMap((n2) => n2.at ? [n2.at.row] : []), top = rows.length ? Math.floor(Math.min(...rows)) : 0;
   board.nodes.forEach((n2) => {
     if (n2.at) fixed.add(n2.id);
-    cells.set(n2.id, n2.at ?? { col: rank.get(n2.id) ?? 0, row: rowOf2.get(n2.track ?? "") ?? 0 });
+    cells.set(n2.id, n2.at ?? { col: rank.get(n2.id) ?? 0, row: top + (rowOf2.get(n2.track ?? "") ?? 0) });
   });
   settle(cells, fixed);
   return cells;
@@ -128,6 +129,101 @@ function overlaps(cells, w = PLATE + 8, h = 118, row = ROW) {
     if (Math.abs(p.col - q.col) * COL < w && Math.abs(p.row - q.row) * row < h) out.push([a, b]);
   }));
   return out;
+}
+
+// src/shared/journeys.ts
+function groups(b) {
+  const next = new Map(b.nodes.map((n2) => [n2.id, []]));
+  for (const e of b.edges) {
+    next.get(e.from)?.push(e.to);
+    next.get(e.to)?.push(e.from);
+  }
+  const seen = /* @__PURE__ */ new Set();
+  return b.nodes.flatMap((n2) => {
+    if (seen.has(n2.id)) return [];
+    const group = [n2.id];
+    seen.add(n2.id);
+    for (let i = 0; i < group.length; i++) for (const x of next.get(group[i])) if (!seen.has(x)) {
+      seen.add(x);
+      group.push(x);
+    }
+    return [group];
+  });
+}
+var SMALL = 4;
+function found(b) {
+  const all = groups(b), big = all.filter((g) => g.length >= SMALL);
+  if (b.look.ground || big.length < 2) return new Map(b.nodes.map((n2) => [n2.id, "journey-1"]));
+  const cells = layoutNodes(b);
+  const far = (a, c) => {
+    const [p, q] = [cells.get(a), cells.get(c)];
+    return Math.hypot(p.col - q.col, p.row - q.row);
+  };
+  const home = (g) => big.map((h, i) => ({ i, d: Math.min(...g.flatMap((a) => h.map((c) => far(a, c)))) })).sort((x, y) => x.d - y.d)[0].i;
+  return new Map(all.flatMap((g) => {
+    const i = big.includes(g) ? big.indexOf(g) : home(g);
+    return g.map((id) => [id, `journey-${i + 1}`]);
+  }));
+}
+function homes(b) {
+  if (b.journeys?.length) {
+    const known = new Set(b.journeys.map((j) => j.id));
+    return { journeys: b.journeys, of: new Map(b.nodes.map((n2) => [n2.id, n2.journey && known.has(n2.journey) ? n2.journey : b.journeys[0].id])) };
+  }
+  const of = found(b);
+  return { journeys: [...new Set(of.values())].sort((a, c) => Number(a.slice(8)) - Number(c.slice(8))).map((id) => ({ id })), of };
+}
+function settleJourneys(b, before2) {
+  if (!b.journeys?.length) return { board: b, lost: [] };
+  let journeys = b.journeys;
+  const known = new Set(journeys.map((j) => j.id)), of = new Map(b.nodes.flatMap((n2) => n2.journey && known.has(n2.journey) ? [[n2.id, n2.journey]] : []));
+  const follow = (may) => {
+    for (let moved = true; moved; ) {
+      moved = false;
+      for (const e of b.edges) for (const [x, y] of [[e.from, e.to], [e.to, e.from]]) if (of.has(x) && !of.has(y) && may(x) && may(y)) {
+        of.set(y, of.get(x));
+        moved = true;
+      }
+    }
+  };
+  if (!before2.journeys?.length) {
+    const old = found(before2);
+    follow((id) => old.has(id));
+    const went = new Map([...of].flatMap(([id, j]) => old.has(id) ? [[old.get(id), j]] : []));
+    for (const n2 of b.nodes) {
+      const j = went.get(old.get(n2.id) ?? "");
+      if (j && !of.has(n2.id)) of.set(n2.id, j);
+    }
+    const left = b.nodes.filter((n2) => !of.has(n2.id) && old.has(n2.id));
+    left.forEach((n2) => of.set(n2.id, old.get(n2.id)));
+    journeys = [...[...new Set(left.map((n2) => old.get(n2.id)))].filter((id) => !known.has(id)).sort().map((id) => ({ id })), ...journeys];
+  }
+  follow(() => true);
+  const lost = b.nodes.filter((n2) => !of.has(n2.id)).map((n2) => n2.id), last = journeys.at(-1).id;
+  return { board: { ...b, journeys, nodes: b.nodes.map((n2) => {
+    const journey = of.get(n2.id) ?? last;
+    return n2.journey === journey ? n2 : { ...n2, journey };
+  }) }, lost };
+}
+function stopsBy(b, story = b.story) {
+  const { journeys, of } = homes(b);
+  const inside = new Map(b.nodes.flatMap((n2) => n2.scene ? [[n2.scene, of.get(n2.id)]] : []));
+  const sure = story.map((s) => (s.journey && journeys.some((j) => j.id === s.journey) ? s.journey : void 0) ?? of.get(s.node ?? "") ?? of.get(s.frame?.[0] ?? "") ?? inside.get(s.scene ?? ""));
+  return sure.map((j, i) => j ?? sure.slice(i).find(Boolean) ?? sure.slice(0, i).findLast(Boolean) ?? journeys[0]?.id ?? "");
+}
+function pagesOf(b) {
+  const { journeys, of } = homes(b);
+  if (journeys.length < 2) return [{ id: journeys[0]?.id ?? "journey-1", title: journeys[0]?.title, board: journeys[0]?.ground ? { ...b, look: { ...b.look, ground: journeys[0].ground } } : b }];
+  const stops = stopsBy(b);
+  return journeys.map((j, i) => {
+    const nodes = b.nodes.filter((n2) => of.get(n2.id) === j.id), ids = new Set(nodes.map((n2) => n2.id)), used = new Set(nodes.map((n2) => n2.track));
+    const { ground: ground2, ...look2 } = b.look, land = j.ground ?? (i === 0 ? ground2 : void 0);
+    return {
+      id: j.id,
+      title: j.title,
+      board: { ...b, look: land ? { ...look2, ground: land } : look2, nodes, edges: b.edges.filter((e) => ids.has(e.from) && ids.has(e.to)), tracks: b.tracks.filter((t) => used.has(t.id)), story: b.story.filter((_, k) => stops[k] === j.id) }
+    };
+  });
 }
 
 // src/shared/types.ts
@@ -180,6 +276,7 @@ function newBoard(title, now, id = `${slug(title) ?? "board"}-${now.toString(36)
     id,
     title,
     look: DEFAULT_LOOK,
+    journeys: [],
     tracks: [],
     nodes: [],
     edges: [],
@@ -230,6 +327,14 @@ function stamp(node, was, now) {
   }
   return node;
 }
+function ground(raw, was, where, issues) {
+  if (raw === null) return void 0;
+  const g = obj(raw), at = obj(g.at), size = obj(g.size), land = drawing(g.svg, 2e5);
+  const [col, row, cols, rows] = [at.col, at.row, size.cols, size.rows].map(num);
+  if (land && col !== void 0 && row !== void 0 && cols !== void 0 && rows !== void 0) return { svg: land, at: { col, row }, size: { cols, rows } };
+  if (raw) issues.push({ level: "fix", where, text: 'Write it as { svg: "<svg \u2026>", at: { col, row }, size: { cols, rows } }.' });
+  return was;
+}
 function look(raw, was, issues) {
   const p = obj(raw.palette), t = obj(raw.type);
   const hex = (k) => {
@@ -252,10 +357,6 @@ function look(raw, was, issues) {
     if (!ok) issues.push({ level: "fix", where: "look.backdrop", text: `A "${String(l.kind)}" layer was left out. Write each as { "kind": "sky", "colors": [...] } with hex colours.` });
     return ok;
   }).map((l) => l.kind === "svg" ? { ...l, svg: drawing(l.svg, 2e5) } : l).slice(0, 10) : was.backdrop;
-  const g = obj(raw.ground), gAt = obj(g.at), gSize = obj(g.size), land = drawing(g.svg, 2e5);
-  const placed = [gAt.col, gAt.row, gSize.cols, gSize.rows].map(num);
-  const ground = raw.ground === null ? void 0 : land && placed.every((v) => v !== void 0) ? { svg: land, at: { col: placed[0], row: placed[1] }, size: { cols: placed[2], rows: placed[3] } } : was.ground;
-  if (raw.ground && ground === was.ground) issues.push({ level: "fix", where: "look.ground", text: 'Write it as { svg: "<svg \u2026>", at: { col, row }, size: { cols, rows } }.' });
   return clean({
     name: str(raw.name, 60) ?? was.name,
     palette: clean({ surface: hex("surface"), ink: hex("ink"), muted: hex("muted"), onSky: hex("onSky"), accent: hex("accent"), part: isHex(p.part) ? p.part : was.palette.part, states: { ...was.palette.states, ...states } }),
@@ -266,7 +367,7 @@ function look(raw, was, issues) {
     corner: Math.min(28, Math.max(0, num(raw.corner) ?? was.corner)),
     pace: Math.min(3, Math.max(0.5, num(raw.pace) ?? was.pace ?? 1)),
     backdrop,
-    ground
+    ground: ground(raw.ground, was.ground, "look.ground", issues)
   });
 }
 function checkBoard(b) {
@@ -280,12 +381,22 @@ function checkBoard(b) {
   need(muted, surface, 4.5, "look.palette.muted", "Quiet text on panels");
   const sky = b.look.backdrop.find((l) => l.kind === "sky");
   if (sky?.kind === "sky") for (const c of sky.colors.slice(0, -1)) need(onSky, c, 3, "look.palette.onSky", `Text on the sky colour ${c}`);
-  for (const [a, c] of overlaps(layoutNodes(b), PLATE + 8, b.look.node === "note" ? 156 : b.nodes.some((n2) => n2.picture) ? 184 : 148, rowOf(b))) out.push({ level: "fix", where: `${a}, ${c}`, text: "The title of one covers the picture or title of the other. Give one another `at`: a whole column or a whole row away." });
+  const pages = pagesOf(b);
+  for (const { board: p } of pages) for (const [a, c] of overlaps(layoutNodes(p), PLATE + 8, p.look.node === "note" ? 156 : p.nodes.some((n2) => n2.picture) ? 184 : 148, rowOf(p))) out.push({ level: "fix", where: `${a}, ${c}`, text: "The title of one covers the picture or title of the other. Give one another `at`: a whole column or a whole row away." });
   for (const n2 of b.nodes) {
     if (n2.title.length > 44) out.push({ level: "fix", where: n2.id, text: "The title is long for its plate. Keep it under 44 characters and move the rest to `text`." });
     if (n2.scene && !b.scenes[n2.scene]) out.push({ level: "hint", where: n2.id, text: `Its scene "${n2.scene}" has not arrived yet.` });
   }
-  if (b.nodes.length > 40) out.push({ level: "hint", where: "nodes", text: "More than 40 nodes is hard to read. Fold small steps into `items`." });
+  for (const p of pages) if (p.board.nodes.length > 40) out.push({ level: "hint", where: pages.length > 1 ? `journey ${p.id}` : "nodes", text: "More than 40 nodes is hard to read. Fold small steps into `items`, or give work with an end of its own another journey." });
+  if (pages.length > 1) {
+    if (!b.journeys?.length) out.push({ level: "hint", where: "journeys", text: `These steps form ${pages.length} journeys without a name, each on its own page. Name them: send \`journeys\` as { id, title }, and put \`journey\` on ${pages.map((p) => `"${p.board.nodes[0].id}"`).join(" and ")}. The steps joined to these follow.` });
+    else for (const p of pages) if (!p.title) out.push({ level: "fix", where: `journey ${p.id}`, text: `It has no name yet. It begins with "${p.board.nodes[0]?.title ?? "nothing"}". Send \`journeys: [{ id: "${p.id}", title }]\`.` });
+    const home = new Map(pages.flatMap((p) => p.board.nodes.map((n2) => [n2.id, p.id])));
+    for (const e of b.edges) if (home.get(e.from) !== home.get(e.to)) out.push({ level: "fix", where: `edge ${e.from} to ${e.to}`, text: "It joins two journeys, so it is not drawn. Remove it, or put both steps on one journey." });
+    if (b.story.length) {
+      for (const p of pages) if (p.board.nodes.length >= 3 && !p.board.story.length) out.push({ level: "hint", where: `journey ${p.id}`, text: "It has no presentation of its own. Send its `story`; the other journeys keep theirs." });
+    }
+  }
   return out;
 }
 function checkScene(s) {
@@ -305,6 +416,12 @@ function applyBoard(b, raw, now) {
   next.goal = str(raw.goal, 500) ?? b.goal;
   if (raw.look !== void 0) next.look = look(obj(raw.look), b.look, issues);
   if (Array.isArray(raw.views)) next.views = raw.views.filter((v) => VIEWS.includes(v) && v !== "overview" && v !== "presentation").slice(0, 2);
+  const about = slug(raw.journey), gone = new Set(list(raw.journeys).filter((j) => j.remove === true).map((j) => slug(j.id)));
+  const named = list(raw.journeys);
+  next.journeys = merge(b.journeys ?? [], about && ![...b.journeys ?? [], ...named].some((j) => slug(j.id) === about) ? [...named, { id: about }] : named, (r, was) => {
+    const id = r.id ?? slug(r.title);
+    return id ? clean({ id, title: str(r.title, 40) ?? was?.title, ground: ground(r.ground, was?.ground, `journey ${id}`, issues) }) : null;
+  }).slice(0, 12);
   next.tracks = merge(b.tracks, list(raw.tracks), (r, was) => {
     const id = r.id;
     if (!id) return null;
@@ -325,6 +442,7 @@ function applyBoard(b, raw, now) {
       type: one(r.type, NODE_TYPES, was?.type ?? "step"),
       state: one(r.state, STATES, was?.state ?? "planned"),
       text: str(r.text, 700) ?? was?.text,
+      journey: slug(r.journey) ?? was?.journey ?? (was ? void 0 : about),
       track: slug(r.track) ?? was?.track,
       picture: r.picture === null ? void 0 : picture ?? was?.picture,
       progress: num(r.progress) !== void 0 ? Math.min(1, Math.max(0, num(r.progress))) : was?.progress,
@@ -337,7 +455,7 @@ function applyBoard(b, raw, now) {
       }) : was?.items,
       scene: slug(r.scene) ?? was?.scene
     }), was?.state, now);
-  }).slice(0, 80);
+  }).filter((n2) => !n2.journey || !gone.has(n2.journey)).slice(0, 200);
   const ids = new Set(next.nodes.map((n2) => n2.id));
   next.edges = merge(b.edges, list(raw.edges).map((e) => ({ ...e, id: e.id ?? `${slug(e.from)}--${slug(e.to)}` })), (r, was) => {
     const [from, to] = [slug(r.from) ?? was?.from, slug(r.to) ?? was?.to];
@@ -347,18 +465,28 @@ function applyBoard(b, raw, now) {
     }
     return clean({ id: r.id, from, to, track: slug(r.track) ?? was?.track, label: str(r.label, 40) ?? was?.label });
   }).filter((e) => ids.has(e.from) && ids.has(e.to));
+  const settled = settleJourneys(next, b);
+  next.journeys = settled.board.journeys ?? [];
+  next.nodes = settled.board.nodes;
+  if (next.journeys.length > 1) for (const id of settled.lost) issues.push({ level: "fix", where: id, text: `Which journey is it on? Send its \`journey\`: ${next.journeys.map((j) => j.id).join(", ")}.` });
   next.notes = merge(b.notes, list(raw.notes), (r, was) => {
     const text = str(r.text, 320) ?? was?.text, on = str(r.on, 130) ?? was?.on;
     if (!text || !on) return null;
     return clean({ id: r.id ?? newId("note"), on, kind: one(r.kind, NOTE_KINDS, was?.kind ?? "explain"), text, more: str(r.more, 1500) ?? was?.more, by: str(r.by, 50) ?? was?.by });
   });
+  if (gone.size) next.story = b.story.filter((s) => !s.journey || !gone.has(s.journey));
   if (Array.isArray(raw.story)) {
-    next.story = list(raw.story).slice(0, 40).flatMap((s, i) => {
+    const told = list(raw.story).slice(0, 40).flatMap((s, i) => {
       const title = str(s.title, 90);
       if (!title) return [];
-      return [clean({ id: slug(s.id) ?? `stop-${i + 1}`, title, say: str(s.say, 600), chapter: str(s.chapter, 40), node: slug(s.node), scene: slug(s.scene), step: num(s.step), frame: Array.isArray(s.frame) ? s.frame.map(slug).filter((x) => !!x) : void 0 })];
+      return [clean({ id: slug(s.id) ?? `stop-${i + 1}`, journey: slug(s.journey) ?? (slug(s.node) || slug(s.scene) || s.frame ? void 0 : about), title, say: str(s.say, 600), chapter: str(s.chapter, 40), node: slug(s.node), scene: slug(s.scene), step: num(s.step), frame: Array.isArray(s.frame) ? s.frame.map(slug).filter((x) => !!x) : void 0 })];
     });
-    for (const s of next.story) if (s.node && !ids.has(s.node)) issues.push({ level: "fix", where: `story ${s.id}`, text: `There is no node "${s.node}".` });
+    next.story = told;
+    if (told.length && next.journeys.length > 1) {
+      const of = stopsBy(next, told), was = stopsBy(next, b.story), kept = b.story.filter((_, i) => !of.includes(was[i])), taken = new Set(kept.map((s) => s.id));
+      next.story = [...kept, ...told.map((s, i) => ({ ...s, journey: of[i], id: taken.has(s.id) ? `${of[i]}-${s.id}` : s.id }))];
+    }
+    for (const s of told) if (s.node && !ids.has(s.node)) issues.push({ level: "fix", where: `story ${s.id}`, text: `There is no node "${s.node}".` });
   }
   return { board: next, issues: [...issues, ...checkBoard(next)] };
 }
@@ -428,8 +556,8 @@ function readScene(raw) {
       base.steps?.forEach((s) => [...s.focus ?? [], ...s.send ?? []].forEach((x) => {
         if (!names.has(x)) issues.push({ level: "fix", where: `step "${s.title}"`, text: `"${x}" is not a part or link. A link's id is "from--to" unless you set one.` });
       }));
-      const groups = list(raw.groups).flatMap((g) => slug(g.id) ? [{ id: slug(g.id), title: str(g.title, 50) ?? slug(g.id) }] : []);
-      return { scene: { ...base, kind: raw.kind, parts, links, groups }, issues };
+      const groups2 = list(raw.groups).flatMap((g) => slug(g.id) ? [{ id: slug(g.id), title: str(g.title, 50) ?? slug(g.id) }] : []);
+      return { scene: { ...base, kind: raw.kind, parts, links, groups: groups2 }, issues };
     }
     case "sequence": {
       const actors = list(raw.actors).slice(0, 8).flatMap((a) => slug(a.id) ? [clean({ id: slug(a.id), title: str(a.title, 40) ?? slug(a.id), kind: PART_KINDS.find((k) => k === a.kind) })] : []);
@@ -1125,11 +1253,23 @@ function check(id, what) {
   checking = next.catch(() => void 0);
   return next;
 }
+async function checkPages(id, pages, shot = false) {
+  const all = [];
+  for (const p of pages) all.push(await check(id, { journey: p.id, shot: shot && !all.length }));
+  const seen = /* @__PURE__ */ new Set();
+  return { issues: all.flatMap((r) => r.issues).filter((i) => {
+    const k = `${i.where}|${i.text}`;
+    return !seen.has(k) && !!seen.add(k);
+  }), ...all[0]?.image ? { image: all[0].image } : {} };
+}
+var drawnOn = (p) => JSON.stringify([p.board.look.ground, p.board.nodes.map((n2) => [n2.id, n2.title, n2.type, n2.track, n2.picture, n2.at]), p.board.edges]);
 async function control(id, input) {
   const asked = input.asked === true;
   if (!asked && stage.hold) return { text: 'Nothing changed: the user pressed "Hold still". Change the window only when they ask for it, with `asked: true`.' };
   const moves = ["size", "place", "screen", "fullscreen", "onTop", "opacity", "mini", "view", "go", "stop", "play"].filter((k) => input[k] !== void 0);
   if (!asked && moves.length && isInUse()) return { text: `Nothing changed: the user is using the window right now, so ${moves.join(", ")} waits. Try again at your next report.` };
+  const go = typeof input.go === "object" && input.go ? input.go : {}, pages = pagesOf(getBoard(id));
+  if (go.journey !== void 0 && !pages.some((p) => p.id === go.journey)) return { text: `Nothing changed: there is no journey "${String(go.journey)}". There are: ${pages.map((p) => p.id).join(", ")}.`, isError: true };
   if (current !== id) show(id);
   remember();
   const did = [];
@@ -1161,8 +1301,8 @@ async function control(id, input) {
     did.push(`view ${input.view}`);
   }
   if (typeof input.go === "object" && input.go) {
-    command({ do: "go", ...input.go });
-    did.push("camera");
+    command({ do: "go", ...go });
+    did.push(go.journey ? `journey ${String(go.journey)}` : "camera");
   }
   if (typeof input.stop === "string") {
     command({ do: "stop", stop: input.stop });
@@ -1225,8 +1365,9 @@ var handlers = {
         if (!theWindow()) open(false);
         if (current !== b.id) show(b.id);
         if (lookChanged) paint(r.board);
-        const drawn = r.board.nodes.length ? await check(b.id, {}) : { issues: [] };
-        reply = { text: [`The board has ${r.board.nodes.length} nodes, ${r.board.story.length} stops and ${Object.keys(r.board.scenes).length} scenes.`, words([...r.issues, ...drawn.issues]) || "Checks passed.", ...r.board.nodes.length > 3 && !Object.keys(r.board.scenes).length ? ["Next: about three scenes, for the steps the user is least likely to picture alone. Draw them before you ask for approval."] : []].join("\n") };
+        const pages = pagesOf(r.board).filter((p) => p.board.nodes.length), was = new Set(pagesOf(b).map(drawnOn));
+        const drawn = await checkPages(b.id, pages.length > 1 && !lookChanged ? pages.filter((p) => !was.has(drawnOn(p))) : pages);
+        reply = { text: [`The board has ${pages.length > 1 ? `${pages.length} journeys, ` : ""}${r.board.nodes.length} nodes, ${r.board.story.length} stops and ${Object.keys(r.board.scenes).length} scenes.`, words([...r.issues, ...drawn.issues]) || "Checks passed.", ...r.board.nodes.length > 3 && !Object.keys(r.board.scenes).length ? ["Next: about three scenes, for the steps the user is least likely to picture alone. Draw them before you ask for approval."] : []].join("\n") };
         break;
       }
       case "update": {
@@ -1269,8 +1410,13 @@ ${words([...r.issues, ...drawn.issues]) || "Checks passed."}` };
         reply = await control(b.id, input);
         break;
       case "look": {
-        const own = input.picture === true && typeof input.scene !== "string" && typeof input.view !== "string" && current === b.id ? theWindow() : void 0;
-        const r = await check(b.id, { ...typeof input.scene === "string" ? { scene: input.scene } : {}, ...typeof input.view === "string" ? { view: input.view } : {}, shot: input.picture === true && !own });
+        const inside = typeof input.scene === "string" || typeof input.view === "string", pages = pagesOf(b).filter((p) => typeof input.journey === "string" ? p.id === input.journey : p.board.nodes.length);
+        if (!pages.length && typeof input.journey === "string") {
+          reply = { text: `There is no journey "${input.journey}". There are: ${pagesOf(b).map((p) => p.id).join(", ")}.`, isError: true };
+          break;
+        }
+        const own = input.picture === true && typeof input.journey !== "string" && typeof input.scene !== "string" && typeof input.view !== "string" && current === b.id ? theWindow() : void 0;
+        const r = !inside && pages.length ? await checkPages(b.id, pages, input.picture === true && !own) : await check(b.id, { ...typeof input.journey === "string" ? { journey: input.journey } : {}, ...typeof input.scene === "string" ? { scene: input.scene } : {}, ...typeof input.view === "string" ? { view: input.view } : {}, shot: input.picture === true && !own });
         if (own) r.image = (await own.webContents.capturePage()).resize({ width: 1200 }).toPNG().toString("base64");
         reply = { text: words(r.issues) || "Checks passed.", ...r.image ? { image: r.image } : {} };
         break;

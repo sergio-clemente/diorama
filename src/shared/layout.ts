@@ -42,9 +42,11 @@ export function layoutNodes(board: Pick<Board, 'nodes' | 'edges' | 'tracks'>): M
   const rowOf = new Map(board.tracks.map((t, i) => [t.id, i]))
   const cells = new Map<string, Cell>()
   const fixed = new Set<string>()
+  // Steps placed by hand may begin far down; the others join them there.
+  const rows = board.nodes.flatMap(n => (n.at ? [n.at.row] : [])), top = rows.length ? Math.floor(Math.min(...rows)) : 0
   board.nodes.forEach((n: BoardNode) => {
     if (n.at) fixed.add(n.id)
-    cells.set(n.id, n.at ?? { col: rank.get(n.id) ?? 0, row: rowOf.get(n.track ?? '') ?? 0 })
+    cells.set(n.id, n.at ?? { col: rank.get(n.id) ?? 0, row: top + (rowOf.get(n.track ?? '') ?? 0) })
   })
   settle(cells, fixed)
   return cells

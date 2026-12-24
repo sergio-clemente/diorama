@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEFAULT_LOOK, applyBoard, applyEvent, applyScene, applyUpdate, isUrgent, newBoard, newId, wordsFor, type SessionEvent } from '../shared/model'
+import { pagesOf, type Page } from '../shared/journeys'
 import { FONTS, type Ask, type Board, type Feedback, type FontKey, type Issue, type Look, type Snapshot, type Stage, type StageCommand, type UserAction, type ViewId } from '../shared/types'
 import { introduce, register } from './identity'
 import { HOME, flushBoards, getBoard, loadBoards, putBoard, shelf, readJson, writeJson } from './store'
@@ -126,7 +127,7 @@ interface Checked { issues: Issue[]; image?: string }
 let checker: BrowserWindow | undefined
 let checking: Promise<unknown> = Promise.resolve()
 /** Draws a board or a scene where nobody sees it and looks for cut text, overlaps and script errors. */
-function check(id: string, what: { scene?: string; view?: ViewId; shot?: boolean }): Promise<Checked> {
+function check(id: string, what: { scene?: string; view?: ViewId; journey?: string; shot?: boolean }): Promise<Checked> {
   const run = async (): Promise<Checked> => {
     if (!checker || checker.isDestroyed()) {
       checker = new BrowserWindow({ show: false, width: 1440, height: 900, webPreferences: prefs({ offscreen: true, backgroundThrottling: false }) })
@@ -147,11 +148,23 @@ function check(id: string, what: { scene?: string; view?: ViewId; shot?: boolean
   return next
 }
 
+/** Each journey is a page of its own, so each is drawn and looked at by itself. The picture is of the first. */
+async function checkPages(id: string, pages: Page[], shot = false): Promise<Checked> {
+  const all: Checked[] = []
+  for (const p of pages) all.push(await check(id, { journey: p.id, shot: shot && !all.length }))
+  const seen = new Set<string>()
+  return { issues: all.flatMap(r => r.issues).filter(i => { const k = `${i.where}|${i.text}`; return !seen.has(k) && !!seen.add(k) }), ...(all[0]?.image ? { image: all[0].image } : {}) }
+}
+/** What a page draws, to tell whether a change touched it. */
+const drawnOn = (p: Page): string => JSON.stringify([p.board.look.ground, p.board.nodes.map(n => [n.id, n.title, n.type, n.track, n.picture, n.at]), p.board.edges])
+
 async function control(id: string, input: Record<string, unknown>): Promise<Reply> {
   const asked = input.asked === true
   if (!asked && stage.hold) return { text: 'Nothing changed: the user pressed "Hold still". Change the window only when they ask for it, with `asked: true`.' }
   const moves = ['size', 'place', 'screen', 'fullscreen', 'onTop', 'opacity', 'mini', 'view', 'go', 'stop', 'play'].filter(k => input[k] !== undefined)
   if (!asked && moves.length && isInUse()) return { text: `Nothing changed: the user is using the window right now, so ${moves.join(', ')} waits. Try again at your next report.` }
+  const go = (typeof input.go === 'object' && input.go ? input.go : {}) as Record<string, unknown>, pages = pagesOf(getBoard(id)!)
+  if (go.journey !== undefined && !pages.some(p => p.id === go.journey)) return { text: `Nothing changed: there is no journey "${String(go.journey)}". There are: ${pages.map(p => p.id).join(', ')}.`, isError: true }
   if (current !== id) show(id)
   remember()
   const did: string[] = []
@@ -167,7 +180,7 @@ async function control(id: string, input: Record<string, unknown>): Promise<Repl
   push()
   await new Promise(r => setTimeout(r, 60))
   if (typeof input.view === 'string') { command({ do: 'view', view: input.view as ViewId }); did.push(`view ${input.view}`) }
-  if (typeof input.go === 'object' && input.go) { command({ do: 'go', ...(input.go as object) }); did.push('camera') }
+  if (typeof input.go === 'object' && input.go) { command({ do: 'go', ...go }); did.push(go.journey ? `journey ${String(go.journey)}` : 'camera') }
   if (typeof input.stop === 'string') { command({ do: 'stop', stop: input.stop }); did.push(`stop ${input.stop}`) }
   if (typeof input.play === 'boolean') { command({ do: 'play', on: input.play }); did.push(input.play ? 'playing' : 'paused') }
   if (Array.isArray(input.highlight)) { command({ do: 'highlight', nodes: input.highlight.map(String) }); did.push('highlight') }
@@ -219,8 +232,9 @@ const handlers = {
         if (!theWindow()) open(false)
         if (current !== b.id) show(b.id)
         if (lookChanged) paint(r.board)
-        const drawn = r.board.nodes.length ? await check(b.id, {}) : { issues: [] }
-        reply = { text: [`The board has ${r.board.nodes.length} nodes, ${r.board.story.length} stops and ${Object.keys(r.board.scenes).length} scenes.`, words([...r.issues, ...drawn.issues]) || 'Checks passed.', ...(r.board.nodes.length > 3 && !Object.keys(r.board.scenes).length ? ['Next: about three scenes, for the steps the user is least likely to picture alone. Draw them before you ask for approval.'] : [])].join('\n') }
+        const pages = pagesOf(r.board).filter(p => p.board.nodes.length), was = new Set(pagesOf(b).map(drawnOn))
+        const drawn = await checkPages(b.id, pages.length > 1 && !lookChanged ? pages.filter(p => !was.has(drawnOn(p))) : pages)
+        reply = { text: [`The board has ${pages.length > 1 ? `${pages.length} journeys, ` : ''}${r.board.nodes.length} nodes, ${r.board.story.length} stops and ${Object.keys(r.board.scenes).length} scenes.`, words([...r.issues, ...drawn.issues]) || 'Checks passed.', ...(r.board.nodes.length > 3 && !Object.keys(r.board.scenes).length ? ['Next: about three scenes, for the steps the user is least likely to picture alone. Draw them before you ask for approval.'] : [])].join('\n') }
         break
       }
       case 'update': {
@@ -254,8 +268,10 @@ const handlers = {
       case 'window': reply = await control(b.id, input); break
       case 'look': {
         // With nothing named, the picture is the window itself: what the user sees now.
-        const own = input.picture === true && typeof input.scene !== 'string' && typeof input.view !== 'string' && current === b.id ? theWindow() : undefined
-        const r = await check(b.id, { ...(typeof input.scene === 'string' ? { scene: input.scene } : {}), ...(typeof input.view === 'string' ? { view: input.view as ViewId } : {}), shot: input.picture === true && !own })
+        const inside = typeof input.scene === 'string' || typeof input.view === 'string', pages = pagesOf(b).filter(p => (typeof input.journey === 'string' ? p.id === input.journey : p.board.nodes.length))
+        if (!pages.length && typeof input.journey === 'string') { reply = { text: `There is no journey "${input.journey}". There are: ${pagesOf(b).map(p => p.id).join(', ')}.`, isError: true }; break }
+        const own = input.picture === true && typeof input.journey !== 'string' && typeof input.scene !== 'string' && typeof input.view !== 'string' && current === b.id ? theWindow() : undefined
+        const r = !inside && pages.length ? await checkPages(b.id, pages, input.picture === true && !own) : await check(b.id, { ...(typeof input.journey === 'string' ? { journey: input.journey } : {}), ...(typeof input.scene === 'string' ? { scene: input.scene } : {}), ...(typeof input.view === 'string' ? { view: input.view as ViewId } : {}), shot: input.picture === true && !own })
         if (own) r.image = (await own.webContents.capturePage()).resize({ width: 1200 }).toPNG().toString('base64')
         reply = { text: words(r.issues) || 'Checks passed.', ...(r.image ? { image: r.image } : {}) }
         break

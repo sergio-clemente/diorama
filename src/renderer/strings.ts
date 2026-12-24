@@ -3,6 +3,7 @@ import type { NodeState } from '../shared/types'
 
 const en = {
   overview: 'Overview', presentation: 'Presentation', timeline: 'Timeline', agents: 'Agents',
+  journey: 'Journey', journeys: 'Journeys', nextJourney: 'Next journey', prevJourney: 'Previous journey',
   boards: 'Boards', example: 'Example', live: 'Live', notLive: 'Not live', hold: 'Hold still', holdOn: 'Holding still', mini: 'Mini window', full: 'Full screen', restore: 'Full window',
   ofDone: (a: number, b: number) => `${a} of ${b} done`, now: 'Happening now', idle: 'Nothing is running right now', fit: 'See everything',
   explain: 'Explain this', explaining: 'A scene is on its way', openScene: 'Look inside', back: 'Back', close: 'Close',
@@ -17,6 +18,7 @@ const en = {
 }
 const pt: typeof en = {
   overview: 'Visão geral', presentation: 'Apresentação', timeline: 'Linha do tempo', agents: 'Agentes',
+  journey: 'Jornada', journeys: 'Jornadas', nextJourney: 'Próxima jornada', prevJourney: 'Jornada anterior',
   boards: 'Quadros', example: 'Exemplo', live: 'Ao vivo', notLive: 'Inativo', hold: 'Manter quieto', holdOn: 'Quieto', mini: 'Janela pequena', full: 'Tela cheia', restore: 'Janela inteira',
   ofDone: (a, b) => `${a} de ${b} concluídos`, now: 'Acontecendo agora', idle: 'Nada em andamento agora', fit: 'Ver tudo',
   explain: 'Explicar isto', explaining: 'Uma cena está a caminho', openScene: 'Ver por dentro', back: 'Voltar', close: 'Fechar',

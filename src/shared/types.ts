@@ -34,6 +34,7 @@ export type BackdropLayer = { depth?: number; opacity?: number } & (
   | { kind: 'svg'; svg: string; x?: number; y?: number; width?: number; foot?: boolean }
 )
 
+export interface Ground { svg: string; at: { col: number; row: number }; size: { cols: number; rows: number } }
 export interface Look {
   name: string
   palette: {
@@ -57,16 +58,25 @@ export interface Look {
   corner: number
   backdrop: BackdropLayer[]
   /** A drawing the plan stands on. It lies on the same grid as the steps and moves with them. */
-  ground?: { svg: string; at: { col: number; row: number }; size: { cols: number; rows: number } }
+  ground?: Ground
   /** 1 is the normal pace; 1.5 is slower and calmer. */
   pace?: number
 }
 
 export interface Track { id: string; title: string; color: string }
 
+/** Steps joined by lines, from a start to an end. Each one has a page of its own, with its own map and presentation. */
+export interface Journey {
+  id: string
+  title?: string
+  /** What its steps stand on. The look's own ground is that of the first journey. */
+  ground?: Ground
+}
+
 export interface BoardNode {
   id: string
   title: string
+  journey?: string
   type: NodeType
   state: NodeState
   /** One or two sentences: what this is. */
@@ -108,6 +118,8 @@ export interface Note {
 /** One stop of the presentation. */
 export interface Stop {
   id: string
+  /** Left out, it is the journey of what the stop shows. */
+  journey?: string
   title: string
   say?: string
   chapter?: string
@@ -202,6 +214,8 @@ export interface Board {
   title: string
   goal?: string
   look: Look
+  /** Left out, or empty, the board finds them by itself. */
+  journeys?: Journey[]
   tracks: Track[]
   nodes: BoardNode[]
   edges: BoardEdge[]
@@ -239,7 +253,7 @@ export interface ShelfItem { id: string; title: string; live: boolean; progress:
 /** What the renderer is told to do once (camera moves, view changes). */
 export type StageCommand =
   | { do: 'view'; view: ViewId }
-  | { do: 'go'; node?: string; scene?: string; step?: number; fit?: true; zoom?: number }
+  | { do: 'go'; journey?: string; node?: string; scene?: string; step?: number; fit?: true; zoom?: number }
   | { do: 'stop'; stop: string }
   | { do: 'play'; on: boolean }
   | { do: 'highlight'; nodes: string[] }

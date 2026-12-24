@@ -77,6 +77,41 @@ const parts = {
     const r = await s.call('board', { nodes: [{ id: 'n4', at: { col: 1, row: 0.5 } }] })
     assert.match(r.text, /n1, n4: The title of one covers|n4, n1: The title of one covers/)
   },
+  /** Two journeys: a page, a map and a presentation for each. */
+  async journeys(s) {
+    const row = (p, n, r) => ({ nodes: Array.from({ length: n }, (_, i) => ({ id: `${p}${i}`, title: `${p === 'a' ? 'Art' : 'Game'} ${i + 1}`, text: 'What it is.', state: 'done', at: { col: i, row: r } })), edges: Array.from({ length: n - 1 }, (_, i) => ({ from: `${p}${i}`, to: `${p}${i + 1}` })) })
+    const [a, g] = [row('a', 5, 0), row('g', 4, 8)], sign = i => s.page.locator('.journeys .sign').nth(i), now = () => s.page.locator('.journeys [aria-current=page] b').first().textContent(), seen = () => s.page.locator('.world .node').count(), title = () => s.page.locator('.caption h1').textContent()
+    let r = await s.call('board', { title: 'Two', nodes: [...a.nodes, ...g.nodes], edges: [...a.edges, ...g.edges], story: [{ id: 'one', title: 'The art', node: 'a0' }, { id: 'two', title: 'The game', node: 'g1' }] })
+    assert.match(r.text, /2 journeys, 9 nodes/); assert.match(r.text, /journeys without a name/); assert.doesNotMatch(r.text, /To fix/)
+    await s.page.waitForSelector('.journeys'); await s.wait(300)
+    assert.deepEqual([await now(), await seen()], ['Journey 1', 5])
+    r = await s.call('board', { journeys: [{ id: 'art', title: 'A world in colour' }, { id: 'game', title: 'A fair game' }], nodes: [{ id: 'a0', journey: 'art' }, { id: 'g0', journey: 'game' }] })
+    assert.doesNotMatch(r.text, /without a name|To fix/)
+    await s.until(async () => (await now()) === 'A world in colour', 'the name'); await s.wait(500); await s.shot('journeys-overview')
+    await sign(1).click(); await s.wait(600); assert.deepEqual([await now(), await seen()], ['A fair game', 4]); await s.shot('journeys-second')
+    // Every step of the game is in the window, though it was drawn far below.
+    assert.ok(await s.page.evaluate(() => [...document.querySelectorAll('.node .plate')].every(e => { const q = e.getBoundingClientRect(); return q.top > 90 && q.bottom < innerHeight && q.left > 0 && q.right < innerWidth })), 'fits the page')
+    // Each is presented by itself, and is left where the reader was.
+    await s.page.click('.views button:nth-child(2)'); await s.wait(300)
+    assert.equal(await s.page.locator('.strip li').count(), 4, 'step by step, only this journey'); assert.equal(await title(), 'Game 1')
+    await s.page.keyboard.press('ArrowRight'); assert.equal(await title(), 'The game', "the agent's own stop"); await s.wait(1200); await s.shot('journeys-present')
+    await s.page.keyboard.press('Shift+ArrowLeft'); await s.wait(300); assert.equal(await title(), 'The art'); assert.equal(await s.page.locator('.strip li').count(), 5)
+    for (let i = 0; i < 9; i++) await s.page.keyboard.press('ArrowRight')
+    await s.wait(100); assert.equal(await title(), 'Art 5', 'stays on its journey')
+    await s.page.click('.caption .button:has-text("Next journey: A fair game")'); await s.wait(300); assert.equal(await title(), 'The game')
+    // The agent adds a third and turns to it.
+    r = await s.call('board', { journeys: [{ id: 'sound', title: 'Sound and music' }], journey: 'sound', nodes: [{ id: 's0', title: 'Listen' }, { id: 's1', title: 'Record', state: 'working' }, { id: 's2', title: 'Mix' }], edges: [{ from: 's0', to: 's1' }, { from: 's1', to: 's2' }], story: [{ title: 'Why sound' }, { title: 'Record it', node: 's1' }, { title: 'And then', node: 's2' }] })
+    assert.match(r.text, /3 journeys, 12 nodes, 5 stops/); assert.doesNotMatch(r.text, /To fix/); assert.equal(await now(), 'A fair game', 'a new page does not turn by itself')
+    assert.equal((await s.call('window', { asked: true, go: { journey: 'nowhere' } })).isError, true)
+    await s.call('window', { asked: true, go: { journey: 'sound' } }); await s.wait(500); assert.deepEqual([await now(), await title()], ['Sound and music', 'Why sound'])
+    await s.call('window', { asked: true, view: 'overview', go: { node: 'a3' } }); await s.wait(700); assert.equal(await now(), 'A world in colour')
+    await s.call('window', { asked: true, stop: 'two' }); await s.wait(500); assert.deepEqual([await now(), await title()], ['A fair game', 'The game'])
+    r = await s.call('look', { journey: 'sound', picture: true }); assert.ok(r.image.length > 20_000)
+    // A narrow window folds the signs into a list.
+    await s.wait(2700); await s.page.keyboard.press('1'); await s.wait(100); assert.equal(await s.page.locator('.views [aria-selected=true]').textContent(), 'Overview', 'the first key after a rest counts'); await s.page.keyboard.press('2'); await s.call('window', { asked: true, size: { width: 700, height: 700 } }); await s.wait(500)
+    await s.page.click('.journeys [aria-expanded]'); await s.wait(200); await s.shot('journeys-narrow'); await s.page.click('.journeys li:nth-child(3) button'); await s.wait(400); assert.equal(await now(), 'Sound and music')
+    r = await s.call('board', { journeys: [{ id: 'sound', remove: true }] }); await s.wait(300); assert.match(r.text, /2 journeys, 9 nodes/); assert.equal(await s.page.locator('.world .node').count() > 3, true)
+  },
   async sealed(s) {
     await s.call('board', small)
     const html = `<p>x</p><script>(async()=>{const out=[];

@@ -11,9 +11,26 @@ The board is how the user sees the work: what the plan is, what is happening, wh
 5. **If you were asked to plan first**: open the presentation (`window` with `view: "presentation"`), call `ask` with `kind: "approval"`, and end your turn. Start nothing until the user approves.
 6. **While you work**, report with `update` when a step starts, meets something, or ends. A few words each. Batch them. Do not narrate every tool call: the board already shows which tools run, at no cost.
 
+## The words
+
+A **board** holds one or more **journeys**. A journey is a set of **steps** (nodes) joined by **lines** (edges), from a start to an end. **Tracks** colour the strands of work inside it, a **scene** opens inside a step, and the **story** is a journey's presentation, made of **stops**. Use these words with the user.
+
+## Journeys
+
+Each journey has a page of its own, with its own map and presentation, and the user turns between them. Most boards need only one: then leave `journeys` out.
+
+- **Begin a new journey** when work comes up with its own goal and its own end, such as a second feature or a round of polishing after the first plan is finished. Do not draw it under the old one, and do not start a new board for it.
+- **Stay on the same journey** when the work leads to the same end. Strands that run side by side are tracks, not journeys.
+- **Name every journey** by what it achieves, in two to four words: "Take payments safely", not "Phase 2".
+- **Say which journey a call is about**: `board({ journeys: [{ id: "sound", title: "Sound and music" }], journey: "sound", nodes, edges, story })`. New nodes and stops go there. A step joined by a line follows its neighbour, so to sort an old board, naming the `journey` of one step in each group is enough.
+- **No line joins two journeys**, and each has its own columns and rows: start again at `{ col: 0, row: 0 }`.
+- **Give each its own `story`.** Sending one replaces only that journey's; the others stay.
+- `ground` in the look belongs to the first journey. Another one can have its own: `journeys: [{ id, ground }]`.
+- A new page does not turn by itself. When the user should look at it, turn to it with `window` and `go: { journey: "sound" }`.
+
 ## Nodes
 
-- 6 to 20 is a good plan. Fold small tasks into `items`.
+- 6 to 20 is a good plan for a journey. Fold small tasks into `items`.
 - `type`: `step`, `milestone` (something the user would celebrate), `decision` (a choice made, and why), `question` (theirs to answer), `finding`, `output` (a file, a page, a result).
 - `state`: `planned`, `working`, `waiting` (for the user), `blocked`, `done`, `failed`, `skipped`. **Say `done` only after you checked it.** An agent that ends does not finish its step: you do, once you have looked at its work.
 - Titles are short and plain (under 44 characters), and say what is achieved: "Take a payment safely", not "PaymentService implementation". `text` is one or two sentences a newcomer understands.
@@ -35,7 +52,7 @@ The answer to `board` names every title, picture and line that still meet. Fix t
 
 ## The presentation
 
-`story` is a talk in 5 to 10 stops, not a list of nodes. Begin with why, end with what comes next, group stops into chapters. `say` is two sentences at most, as you would say them aloud. A stop can show a `node`, a `scene` (and its `step`), several nodes with `frame`, or everything when it names none.
+`story` is a talk in 5 to 10 stops for one journey, not a list of nodes. Begin with why, end with what comes next, group stops into chapters. `say` is two sentences at most, as you would say them aloud. A stop can show a `node`, a `scene` (and its `step`), several nodes with `frame`, or the whole journey when it names none.
 
 Notes are the margin: `explain`, `tip`, `warning`, `why`. Two sentences at most, the rest in `more`. Write one only where it tells the user something the picture does not. `on` is a node, or `scene:part`.
 

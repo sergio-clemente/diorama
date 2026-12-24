@@ -50,8 +50,8 @@ function Mark({ node }: { node: BoardNode }) {
   )
 }
 
-export function World({ board, cam, selected, highlight, onSelect, onOpen, fade }: {
-  board: Board; cam: Camera; selected?: string | undefined; highlight: string[]; onSelect: (id: string) => void; onOpen: (id: string, at: Point) => void; fade: boolean
+export function World({ board, cam, from = 0, selected, highlight, onSelect, onOpen, fade }: {
+  board: Board; cam: Camera; /** The side a turned page comes in from: 1 right, -1 left, 0 it was simply there. */ from?: number; selected?: string | undefined; highlight: string[]; onSelect: (id: string) => void; onOpen: (id: string, at: Point) => void; fade: boolean
 }) {
   const host = useRef<HTMLDivElement>(null), world = useRef<HTMLDivElement>(null)
   const t = useWords()
@@ -93,7 +93,7 @@ export function World({ board, cam, selected, highlight, onSelect, onOpen, fade 
 
   const lit = highlight.length ? new Set(highlight) : null
   return (
-    <div ref={host} className={`stagehost ${fade ? 'faded' : ''}`} aria-hidden={fade}>
+    <div ref={host} className={`stagehost ${fade ? 'faded' : ''} ${from ? 'turned' : ''}`} style={{ '--from': from } as React.CSSProperties} aria-hidden={fade}>
       <div ref={world} className={`world nodes-${look.node}`}>
         {look.ground && <img className="ground" alt="" draggable={false} src={drawn(look.ground.svg)} style={{ left: look.ground.at.col * COL, top: look.ground.at.row * ROW, width: look.ground.size.cols * COL, height: look.ground.size.rows * ROW }} />}
         <svg className={`lines ${look.edge === 'thread' ? 'over' : ''}`} width="1" height="1">

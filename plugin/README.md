@@ -4,6 +4,7 @@ A living picture of what Claude is planning and doing. Type `/diorama` and a win
 
 - **Overview** shows the whole plan, what is happening now, what is left, and what needs you.
 - **Presentation** walks you through it stop by stop, with Claude's notes in the margin. Use the arrow keys, or press play.
+- **Journeys** keep separate work apart. When a board has more than one, each has its own page, map and presentation. Pick one from the signs at the top left, or press `Shift` with the left or right arrow.
 - **Scenes** open inside a step and explain it: how services talk to each other, what is in a file tree, what changes for the people who use it. You can go inside a part of a scene, too.
 - **You can answer back.** Comment on a step, answer a question, approve the plan, ask for an explanation, pause.
 

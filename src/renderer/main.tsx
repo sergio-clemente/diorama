@@ -25,7 +25,7 @@ function Live() {
 
 /** Draws what it is handed, waits until it stands still, and reports what is wrong with it. */
 function Check() {
-  const [job, set] = useState<{ snapshot: Snapshot; scene?: string; view?: ViewId; n: number }>()
+  const [job, set] = useState<{ snapshot: Snapshot; scene?: string; view?: ViewId; journey?: string; n: number }>()
   const problems = useRef<Issue[]>([])
   useEffect(() => { let n = 0; api.onCheck(c => { problems.current = []; set({ ...c, n: ++n }) }) }, [])
   useEffect(() => {
@@ -39,6 +39,6 @@ function Check() {
     })()
     return () => { off = true }
   }, [job])
-  return job ? <App key={job.n} snap={job.snapshot} only={{ scene: job.scene, view: job.view }} onProblem={text => problems.current.push({ level: 'fix', where: 'script', text })} /> : null
+  return job ? <App key={job.n} snap={job.snapshot} only={{ scene: job.scene, view: job.view, journey: job.journey }} onProblem={text => problems.current.push({ level: 'fix', where: 'script', text })} /> : null
 }
 createRoot(document.getElementById('root')!).render(isCheck ? <Check /> : <Live />)
