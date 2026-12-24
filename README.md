@@ -52,6 +52,8 @@ npm run e2e       # drives the real window
 claude --plugin-dir ./plugin
 ```
 
+The icon is drawn in `src/icon`; `node tools/icon.mjs` makes its files.
+
 Commit `plugin/app` together with the source it was built from: it is what people install.
 
 ## Licence

@@ -16,6 +16,7 @@ await Promise.all([
 for (const f of readdirSync(`${out}/renderer/assets`)) if (f.endsWith('.woff')) rmSync(`${out}/renderer/assets/${f}`)
 execFileSync(process.execPath, ['tools/examples.mjs'], { stdio: 'inherit' })
 for (const f of readdirSync('examples')) if (f.endsWith('.json')) cpSync(`examples/${f}`, `${out}/examples/${f}`)
+for (const f of ['diorama.ico', 'diorama.png']) cpSync(`src/icon/${f}`, `${out}/${f}`)
 // Each font and library travels with its licence.
 mkdirSync(`${out}/licenses`)
 const licensed = [...readdirSync('node_modules/@fontsource-variable').map(f => [`@fontsource-variable/${f}`, `font-${f}`]), ...readdirSync('node_modules/@fontsource').map(f => [`@fontsource/${f}`, `font-${f}`]), ['react', 'react'], ['react-dom', 'react-dom'], ['motion', 'motion']]

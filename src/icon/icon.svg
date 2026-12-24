@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- A diorama: a box with a paper landscape in it, and the way through to the flag. -->
+  <defs><clipPath id="in"><rect x="50" y="50" width="412" height="412" rx="70"/></clipPath></defs>
+  <rect x="8" y="8" width="496" height="496" rx="112" fill="#4557B8"/>
+  <path d="M8 392V392A112 112 0 0 0 120 504H392A112 112 0 0 0 504 392V376A112 112 0 0 1 392 488H120A112 112 0 0 1 8 376Z" fill="#2F3D8E"/>
+  <g clip-path="url(#in)">
+    <rect x="50" y="50" width="412" height="412" fill="#BFE3E6"/>
+    <circle cx="176" cy="176" r="58" fill="#FFF6DC"/>
+    <path d="M50 300Q130 214 220 262T360 214T462 244V462H50Z" fill="#1F4B57" opacity=".18" transform="translate(0 -10)"/>
+    <path d="M50 300Q130 214 220 262T360 214T462 244V462H50Z" fill="#6DB7AE"/>
+    <path d="M50 330Q160 296 262 336T462 300V462H50Z" fill="#1F4B57" opacity=".22" transform="translate(0 -11)"/>
+    <path d="M50 330Q160 296 262 336T462 300V462H50Z" fill="#2F8A83"/>
+    <path d="M50 404Q170 352 300 392T462 380V462H50Z" fill="#123F4A" opacity=".28" transform="translate(0 -12)"/>
+    <path d="M50 404Q170 352 300 392T462 380V462H50Z" fill="#1C5C66"/>
+    <path d="M128 432C210 442 268 420 236 384S250 322 344 316" fill="none" stroke="#FFC94A" stroke-width="24" stroke-linecap="round"/>
+    <circle cx="128" cy="430" r="25" fill="#FFF6DC" stroke="#1C3A4A" stroke-width="12"/>
+    <path d="M350 322V150" stroke="#1C3A4A" stroke-width="17" stroke-linecap="round"/>
+    <path d="M356 148H436L414 182L436 216H356Z" fill="#F0644A"/>
+    <circle cx="350" cy="318" r="25" fill="#FFF6DC" stroke="#1C3A4A" stroke-width="12"/>
+    <path d="M50 50H462V74H120A46 46 0 0 0 74 120V462H50Z" fill="#1C2A66" opacity=".3"/>
+  </g>
+</svg>

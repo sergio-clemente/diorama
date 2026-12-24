@@ -23,9 +23,9 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 ));
 
 // src/main/index.ts
-var import_electron2 = require("electron");
-var import_node_fs3 = require("node:fs");
-var import_node_path4 = __toESM(require("node:path"), 1);
+var import_electron3 = require("electron");
+var import_node_fs4 = require("node:fs");
+var import_node_path5 = __toESM(require("node:path"), 1);
 var import_node_url = require("node:url");
 
 // src/shared/color.ts
@@ -547,6 +547,11 @@ function wordsFor(b, items) {
   return items.map((f) => `- [${f.id}] ${line(f)}`).join("\n");
 }
 
+// src/main/identity.ts
+var import_electron = require("electron");
+var import_node_fs2 = require("node:fs");
+var import_node_path2 = __toESM(require("node:path"), 1);
+
 // src/main/store.ts
 var import_node_fs = require("node:fs");
 var import_node_os = require("node:os");
@@ -606,13 +611,85 @@ function shelf() {
   });
 }
 
+// src/main/identity.ts
+var isTest = process.env.DIORAMA_HIDDEN === "1" || !!process.env.DIORAMA_HOME;
+var isInstalled = import_node_path2.default.resolve(process.execPath).toLowerCase().startsWith(import_node_path2.default.join(HOME, "runtime").toLowerCase() + import_node_path2.default.sep);
+var NAME = isInstalled ? "Diorama" : "Diorama (source)";
+var APP_ID = isInstalled ? "dev.diorama.window" : "dev.diorama.source";
+var TOAST = isInstalled ? "{6F1B9C52-3D0E-4C7A-9B58-0A7E4D21C8F3}" : "{6F1B9C52-3D0E-4C7A-9B58-0A7E4D21C8F4}";
+var PICTURE = import_node_path2.default.join(__dirname, "diorama.png");
+var ICO = import_node_path2.default.join(HOME, "diorama.ico");
+var START = import_node_path2.default.join(HOME, "start.cjs");
+var ICON = process.platform === "win32" ? import_node_path2.default.join(__dirname, "diorama.ico") : PICTURE;
+function introduce() {
+  import_electron.app.setName(NAME);
+  if (process.platform !== "win32") return;
+  import_electron.app.setAppUserModelId(APP_ID);
+  import_electron.app.setToastActivatorCLSID(TOAST);
+}
+function wakeNotifications(programs) {
+  const theirs = import_node_path2.default.join(programs, `${import_node_path2.default.parse(process.execPath).name.replace(/^./, (c) => c.toUpperCase())}.lnk`);
+  const isOurs = () => {
+    try {
+      return /^dev\.diorama/.test(import_electron.shell.readShortcutLink(theirs).appUserModelId ?? "");
+    } catch {
+      return false;
+    }
+  };
+  const before2 = (0, import_node_fs2.existsSync)(theirs) && !isOurs() ? (0, import_node_fs2.readFileSync)(theirs) : void 0;
+  if (!before2) (0, import_node_fs2.rmSync)(theirs, { force: true });
+  import_electron.Notification.isSupported();
+  let tries = 0;
+  const timer2 = setInterval(() => {
+    if (!isOurs()) {
+      if (++tries > 100) clearInterval(timer2);
+      return;
+    }
+    clearInterval(timer2);
+    try {
+      if (before2) (0, import_node_fs2.writeFileSync)(theirs, before2);
+      else (0, import_node_fs2.rmSync)(theirs, { force: true });
+    } catch {
+    }
+  }, 100);
+  timer2.unref();
+}
+function register() {
+  if (process.platform === "darwin") return import_electron.app.dock?.setIcon(PICTURE);
+  if (process.platform !== "win32" || isTest) return;
+  try {
+    (0, import_node_fs2.mkdirSync)(HOME, { recursive: true });
+    (0, import_node_fs2.copyFileSync)(import_node_path2.default.join(__dirname, "diorama.ico"), ICO);
+    (0, import_node_fs2.writeFileSync)(START, `// Written by Diorama at each start: opens the version used last.
+require(${JSON.stringify(import_node_path2.default.join(__dirname, "main.cjs"))})
+`);
+    const link = import_node_path2.default.join(import_electron.app.getPath("appData"), "Microsoft", "Windows", "Start Menu", "Programs", `${NAME}.lnk`);
+    wakeNotifications(import_node_path2.default.dirname(link));
+    import_electron.shell.writeShortcutLink(link, (0, import_node_fs2.existsSync)(link) ? "replace" : "create", {
+      target: process.execPath,
+      args: `"${START}"`,
+      cwd: HOME,
+      description: "The picture of what Claude is doing",
+      icon: ICO,
+      iconIndex: 0,
+      appUserModelId: APP_ID,
+      toastActivatorClsid: TOAST
+    });
+  } catch {
+  }
+}
+function describe(w) {
+  if (process.platform !== "win32") return;
+  w.setAppDetails({ appId: APP_ID, ...isTest ? {} : { appIconPath: ICO, appIconIndex: 0, relaunchCommand: `"${process.execPath}" "${START}"`, relaunchDisplayName: NAME } });
+}
+
 // src/main/server.ts
 var import_node_crypto = require("node:crypto");
-var import_node_fs2 = require("node:fs");
+var import_node_fs3 = require("node:fs");
 var import_node_http = require("node:http");
-var import_node_path2 = __toESM(require("node:path"), 1);
+var import_node_path3 = __toESM(require("node:path"), 1);
 var PROTOCOL = 1;
-var LINK = import_node_path2.default.join(HOME, "link.json");
+var LINK = import_node_path3.default.join(HOME, "link.json");
 var MAX = 2 * 1024 * 1024;
 var listeners = /* @__PURE__ */ new Map();
 function tell(session2, message) {
@@ -674,17 +751,17 @@ async function startServer(h) {
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   writeJson(LINK, { version: PROTOCOL, port: server.address().port, token });
   return () => {
-    if (readJson(LINK)?.token === token) (0, import_node_fs2.rmSync)(LINK, { force: true });
+    if (readJson(LINK)?.token === token) (0, import_node_fs3.rmSync)(LINK, { force: true });
     server.close();
     server.closeAllConnections();
   };
 }
 
 // src/main/window.ts
-var import_electron = require("electron");
-var import_node_path3 = __toESM(require("node:path"), 1);
+var import_electron2 = require("electron");
+var import_node_path4 = __toESM(require("node:path"), 1);
 var ORIGIN = "diorama://app";
-var BOUNDS = import_node_path3.default.join(HOME, "window.json");
+var BOUNDS = import_node_path4.default.join(HOME, "window.json");
 var BAR = 44;
 var emptyStage = () => ({ css: "", panels: [], hidden: [], hold: false, mini: false });
 var win = null;
@@ -696,7 +773,7 @@ var noteActive = () => {
 };
 var isInUse = () => !!theWindow()?.isFocused() && Date.now() - lastActive < 5e3;
 function sealSession() {
-  const s = import_electron.session.defaultSession;
+  const s = import_electron2.session.defaultSession;
   s.webRequest.onBeforeRequest((d, done) => done({ cancel: !/^(diorama|data|blob|devtools):/.test(d.url) && !(d.url.startsWith("file:") && d.webContentsId === void 0) }));
   s.setPermissionRequestHandler((_w, _p, done) => done(false));
   s.setPermissionCheckHandler(() => false);
@@ -711,7 +788,7 @@ function guard(w) {
   w.webContents.on("will-attach-webview", (e) => e.preventDefault());
 }
 var prefs = (extra = {}) => ({
-  preload: import_node_path3.default.join(__dirname, "preload.cjs"),
+  preload: import_node_path4.default.join(__dirname, "preload.cjs"),
   sandbox: true,
   contextIsolation: true,
   nodeIntegration: false,
@@ -722,22 +799,24 @@ var prefs = (extra = {}) => ({
 function openWindow(onKey, onReady) {
   const now = theWindow();
   if (now) return now;
-  const area = import_electron.screen.getPrimaryDisplay().workArea;
+  const area = import_electron2.screen.getPrimaryDisplay().workArea;
   const saved = readJson(BOUNDS);
-  const seen = saved && import_electron.screen.getAllDisplays().some((d) => saved.x < d.workArea.x + d.workArea.width - 80 && saved.x + saved.width > d.workArea.x + 80 && saved.y >= d.workArea.y - 10 && saved.y < d.workArea.y + d.workArea.height - 80);
+  const seen = saved && import_electron2.screen.getAllDisplays().some((d) => saved.x < d.workArea.x + d.workArea.width - 80 && saved.x + saved.width > d.workArea.x + 80 && saved.y >= d.workArea.y - 10 && saved.y < d.workArea.y + d.workArea.height - 80);
   const width = Math.min(1440, Math.round(area.width * 0.86)), height = Math.min(920, Math.round(area.height * 0.88));
-  win = new import_electron.BrowserWindow({
+  win = new import_electron2.BrowserWindow({
     ...seen ? saved : { width, height },
     minWidth: 360,
     minHeight: 240,
     show: false,
     title: "Diorama",
+    icon: ICON,
     backgroundColor: "#26315F",
     titleBarStyle: "hidden",
     titleBarOverlay: { color: "#00000000", symbolColor: "#FFFFFF", height: BAR },
     webPreferences: prefs(process.env.DIORAMA_HIDDEN === "1" ? { backgroundThrottling: false } : {})
   });
   win.setMenu(null);
+  describe(win);
   guard(win);
   win.webContents.on("before-input-event", (e, input) => {
     noteActive();
@@ -752,7 +831,7 @@ function openWindow(onKey, onReady) {
     } else if (input.key === "F11") {
       e.preventDefault();
       onKey("fullscreen");
-    } else if (mod && input.shift && input.code === "KeyI" && !import_electron.app.isPackaged) win?.webContents.toggleDevTools();
+    } else if (mod && input.shift && input.code === "KeyI" && !import_electron2.app.isPackaged) win?.webContents.toggleDevTools();
   });
   let saving;
   const save2 = () => {
@@ -785,7 +864,7 @@ function setMini(on) {
   if (on && !before) {
     if (w.isFullScreen()) w.setFullScreen(false);
     before = w.getBounds();
-    const a = import_electron.screen.getDisplayMatching(before).workArea;
+    const a = import_electron2.screen.getDisplayMatching(before).workArea;
     w.setAlwaysOnTop(true, "floating");
     w.setBounds({ width: 380, height: 260, x: a.x + a.width - 396, y: a.y + a.height - 276 });
   } else if (!on && before) {
@@ -811,8 +890,8 @@ function shapeWindow(c) {
   const w = theWindow();
   if (!w) return [];
   const did = [];
-  const displays = import_electron.screen.getAllDisplays();
-  const target = displays[(n(c.screen) ?? 0) - 1] ?? import_electron.screen.getDisplayMatching(w.getBounds());
+  const displays = import_electron2.screen.getAllDisplays();
+  const target = displays[(n(c.screen) ?? 0) - 1] ?? import_electron2.screen.getDisplayMatching(w.getBounds());
   const a = target.workArea;
   if (c.fullscreen !== void 0) {
     w.setFullScreen(c.fullscreen === true);
@@ -855,8 +934,8 @@ function shapeWindow(c) {
 }
 function notify(title, body) {
   const w = theWindow();
-  if (!w || w.isFocused() || !import_electron.Notification.isSupported()) return;
-  const note = new import_electron.Notification({ title, body, silent: true });
+  if (!w || w.isFocused() || isTest || !import_electron2.Notification.isSupported()) return;
+  const note = new import_electron2.Notification({ title, body, silent: true, ...process.platform === "darwin" ? {} : { icon: PICTURE } });
   note.on("click", () => {
     w.show();
     w.focus();
@@ -865,15 +944,16 @@ function notify(title, body) {
 }
 
 // src/main/index.ts
-import_electron2.app.setPath("userData", import_node_path4.default.join(HOME, "app"));
-import_electron2.protocol.registerSchemesAsPrivileged([{ scheme: "diorama", privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
-var SETTINGS = import_node_path4.default.join(HOME, "settings.json");
+import_electron3.app.setPath("userData", import_node_path5.default.join(HOME, "app"));
+introduce();
+import_electron3.protocol.registerSchemesAsPrivileged([{ scheme: "diorama", privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+var SETTINGS = import_node_path5.default.join(HOME, "settings.json");
 var settings = readJson(SETTINGS) ?? {};
 var current;
 var stage = emptyStage();
 var bySession = /* @__PURE__ */ new Map();
 var undo = [];
-var strings = () => settings.language ?? (import_electron2.app.getLocale().toLowerCase().startsWith("pt") ? "pt" : "en");
+var strings = () => settings.language ?? (import_electron3.app.getLocale().toLowerCase().startsWith("pt") ? "pt" : "en");
 var snapshot = (id = current) => ({ board: getBoard(id) ?? null, stage, shelf: shelf(), strings: strings() });
 var queued = false;
 function push() {
@@ -1022,18 +1102,18 @@ var checking = Promise.resolve();
 function check(id, what) {
   const run = async () => {
     if (!checker || checker.isDestroyed()) {
-      checker = new import_electron2.BrowserWindow({ show: false, width: 1440, height: 900, webPreferences: prefs({ offscreen: true, backgroundThrottling: false }) });
+      checker = new import_electron3.BrowserWindow({ show: false, width: 1440, height: 900, webPreferences: prefs({ offscreen: true, backgroundThrottling: false }) });
       guard(checker);
       await checker.loadURL(`${ORIGIN}/index.html?check=1`);
     }
     const w = checker;
     const issues = await new Promise((done) => {
       const t = setTimeout(() => {
-        import_electron2.ipcMain.removeAllListeners("checked");
+        import_electron3.ipcMain.removeAllListeners("checked");
         done([{ level: "hint", where: "check", text: "The drawing took too long to check." }]);
       }, 9e3);
-      import_electron2.ipcMain.removeAllListeners("checked");
-      import_electron2.ipcMain.once("checked", (_e, r) => {
+      import_electron3.ipcMain.removeAllListeners("checked");
+      import_electron3.ipcMain.once("checked", (_e, r) => {
         clearTimeout(t);
         done(r);
       });
@@ -1228,15 +1308,15 @@ function fontsFor(look2) {
   return [.../* @__PURE__ */ new Set([look2.type.display, look2.type.body])].map((key) => {
     const known = fontCss.get(key);
     if (known !== void 0) return known;
-    const dir = import_node_path4.default.join(__dirname, "renderer", "assets"), name = FONT_FILES[key];
-    const css = !name || !(0, import_node_fs3.existsSync)(dir) ? "" : (0, import_node_fs3.readdirSync)(dir).filter((f) => f.startsWith(`${name}-latin-`) && /-latin-(wght|\d+)-normal-[^.]+\.woff2$/.test(f)).map((f) => `@font-face{font-family:${FONTS[key]};font-weight:${/-latin-(\d+)-/.exec(f)?.[1] ?? "100 900"};src:url(data:font/woff2;base64,${(0, import_node_fs3.readFileSync)(import_node_path4.default.join(dir, f)).toString("base64")}) format('woff2')}`).join("");
+    const dir = import_node_path5.default.join(__dirname, "renderer", "assets"), name = FONT_FILES[key];
+    const css = !name || !(0, import_node_fs4.existsSync)(dir) ? "" : (0, import_node_fs4.readdirSync)(dir).filter((f) => f.startsWith(`${name}-latin-`) && /-latin-(wght|\d+)-normal-[^.]+\.woff2$/.test(f)).map((f) => `@font-face{font-family:${FONTS[key]};font-weight:${/-latin-(\d+)-/.exec(f)?.[1] ?? "100 900"};src:url(data:font/woff2;base64,${(0, import_node_fs4.readFileSync)(import_node_path5.default.join(dir, f)).toString("base64")}) format('woff2')}`).join("");
     fontCss.set(key, css);
     return css;
   }).join("");
 }
 function serve() {
-  const root = import_node_path4.default.join(__dirname, "renderer");
-  import_electron2.protocol.handle("diorama", async (req) => {
+  const root = import_node_path5.default.join(__dirname, "renderer");
+  import_electron3.protocol.handle("diorama", async (req) => {
     const url = new URL(req.url);
     if (url.host === "scene") {
       const [, board, kind, id] = url.pathname.split("/").map(decodeURIComponent);
@@ -1244,26 +1324,26 @@ function serve() {
       const html = scene?.kind === "handmade" ? scene.html : kind === "p" ? stage.panels.find((p) => p.id === id)?.html : void 0;
       return html === void 0 ? new Response("", { status: 404 }) : new Response(`<!doctype html>${SCENE_HEAD}<style>${of ? fontsFor(of.look) : ""}</style>${html}`, { headers: { "content-type": "text/html", "content-security-policy": SCENE_CSP } });
     }
-    const file = import_node_path4.default.normalize(import_node_path4.default.join(root, url.pathname));
-    if (url.host !== "app" || !file.startsWith(root + import_node_path4.default.sep) || !(0, import_node_fs3.existsSync)(file)) return new Response("", { status: 404 });
-    const res = await import_electron2.net.fetch((0, import_node_url.pathToFileURL)(file).toString());
-    return new Response(res.body, { headers: { "content-type": MIME[import_node_path4.default.extname(file)] ?? "application/octet-stream", "content-security-policy": APP_CSP } });
+    const file = import_node_path5.default.normalize(import_node_path5.default.join(root, url.pathname));
+    if (url.host !== "app" || !file.startsWith(root + import_node_path5.default.sep) || !(0, import_node_fs4.existsSync)(file)) return new Response("", { status: 404 });
+    const res = await import_electron3.net.fetch((0, import_node_url.pathToFileURL)(file).toString());
+    return new Response(res.body, { headers: { "content-type": MIME[import_node_path5.default.extname(file)] ?? "application/octet-stream", "content-security-policy": APP_CSP } });
   });
 }
-if (!import_electron2.app.requestSingleInstanceLock()) import_electron2.app.quit();
+if (!import_electron3.app.requestSingleInstanceLock()) import_electron3.app.quit();
 else {
-  import_electron2.app.on("second-instance", () => open(true));
-  void import_electron2.app.whenReady().then(async () => {
-    import_electron2.app.setAppUserModelId("dev.diorama");
+  import_electron3.app.on("second-instance", () => open(true));
+  void import_electron3.app.whenReady().then(async () => {
+    register();
     sealSession();
     serve();
-    loadBoards(import_node_path4.default.join(__dirname, "examples"));
-    import_electron2.ipcMain.handle("snapshot", () => snapshot());
-    import_electron2.ipcMain.on("act", (e, a) => {
+    loadBoards(import_node_path5.default.join(__dirname, "examples"));
+    import_electron3.ipcMain.handle("snapshot", () => snapshot());
+    import_electron3.ipcMain.on("act", (e, a) => {
       if (e.sender === theWindow()?.webContents) act(a);
     });
     const stop = await startServer(handlers);
-    import_electron2.app.on("will-quit", () => {
+    import_electron3.app.on("will-quit", () => {
       flushBoards();
       stop();
     });
@@ -1271,8 +1351,8 @@ else {
     if (first) current = first;
     if (!process.argv.includes("--quiet")) open(true);
   });
-  import_electron2.app.on("window-all-closed", () => import_electron2.app.quit());
-  import_electron2.app.on("browser-window-created", (_e, w) => w.on("closed", () => {
+  import_electron3.app.on("window-all-closed", () => import_electron3.app.quit());
+  import_electron3.app.on("browser-window-created", (_e, w) => w.on("closed", () => {
     if (!theWindow() && checker && !checker.isDestroyed() && w !== checker) checker.destroy();
   }));
 }

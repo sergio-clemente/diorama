@@ -2,6 +2,7 @@ import { BrowserWindow, Notification, app, screen, session } from 'electron'
 import path from 'node:path'
 import { mix } from '../shared/color'
 import type { Board, Stage } from '../shared/types'
+import { ICON, PICTURE, describe, isTest } from './identity'
 import { HOME, readJson, writeJson } from './store'
 
 export const ORIGIN = 'diorama://app'
@@ -44,10 +45,11 @@ export function openWindow(onKey: (what: 'reset' | 'mini' | 'fullscreen') => voi
   const seen = saved && screen.getAllDisplays().some(d => saved.x < d.workArea.x + d.workArea.width - 80 && saved.x + saved.width > d.workArea.x + 80 && saved.y >= d.workArea.y - 10 && saved.y < d.workArea.y + d.workArea.height - 80)
   const width = Math.min(1440, Math.round(area.width * 0.86)), height = Math.min(920, Math.round(area.height * 0.88))
   win = new BrowserWindow({
-    ...(seen ? saved : { width, height }), minWidth: 360, minHeight: 240, show: false, title: 'Diorama', backgroundColor: '#26315F',
+    ...(seen ? saved : { width, height }), minWidth: 360, minHeight: 240, show: false, title: 'Diorama', icon: ICON, backgroundColor: '#26315F',
     titleBarStyle: 'hidden', titleBarOverlay: { color: '#00000000', symbolColor: '#FFFFFF', height: BAR }, webPreferences: prefs(process.env.DIORAMA_HIDDEN === '1' ? { backgroundThrottling: false } : {}),
   })
   win.setMenu(null)
+  describe(win)
   guard(win)
   // These work whatever the agent has done to the interface.
   win.webContents.on('before-input-event', (e, input) => {
@@ -135,8 +137,8 @@ export function shapeWindow(c: Record<string, unknown>): string[] {
 
 export function notify(title: string, body: string): void {
   const w = theWindow()
-  if (!w || w.isFocused() || !Notification.isSupported()) return
-  const note = new Notification({ title, body, silent: true })
+  if (!w || w.isFocused() || isTest || !Notification.isSupported()) return
+  const note = new Notification({ title, body, silent: true, ...(process.platform === 'darwin' ? {} : { icon: PICTURE }) })
   note.on('click', () => { w.show(); w.focus() })
   note.show()
 }

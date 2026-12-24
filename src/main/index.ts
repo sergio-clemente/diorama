@@ -4,11 +4,13 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEFAULT_LOOK, applyBoard, applyEvent, applyScene, applyUpdate, isUrgent, newBoard, newId, wordsFor, type SessionEvent } from '../shared/model'
 import { FONTS, type Ask, type Board, type Feedback, type FontKey, type Issue, type Look, type Snapshot, type Stage, type StageCommand, type UserAction, type ViewId } from '../shared/types'
+import { introduce, register } from './identity'
 import { HOME, flushBoards, getBoard, loadBoards, putBoard, shelf, readJson, writeJson } from './store'
 import { startServer, tell, type Reply } from './server'
 import { ORIGIN, emptyStage, guard, isInUse, noteActive, notify, openWindow, paint, prefs, restoreWindow, sealSession, setMini, shapeWindow, theWindow, windowState, type WindowState } from './window'
 
 app.setPath('userData', path.join(HOME, 'app'))
+introduce()
 protocol.registerSchemesAsPrivileged([{ scheme: 'diorama', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 
 const SETTINGS = path.join(HOME, 'settings.json')
@@ -326,7 +328,7 @@ if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', () => open(true))
   void app.whenReady().then(async () => {
-    app.setAppUserModelId('dev.diorama')
+    register()
     sealSession()
     serve()
     loadBoards(path.join(__dirname, 'examples'))

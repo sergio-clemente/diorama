@@ -32,6 +32,8 @@ You can ask Claude to change the window too: "put it on my second screen", "make
 
 Everything stays on this computer. Boards are saved in `.diorama` in your home folder. The window listens only on this computer, with a secret that changes at every start, and cannot load anything from the internet. Drawings that Claude writes by hand run sealed: no files, no network. Live events carry the kind of work and a file's name, never its content.
 
+On Windows, Diorama adds itself to the Start menu, because Windows takes the name and icon of its notifications from there. To remove everything it keeps, delete the `.diorama` folder and that entry.
+
 Until you type `/diorama`, the plugin does nothing and adds nothing to Claude's context. Claude asks for permission as it always does; Diorama never answers for you.
 
 Tested on Windows 11. macOS and Linux should work but have not been tried.
