@@ -112,6 +112,53 @@ const parts = {
     await s.page.click('.journeys [aria-expanded]'); await s.wait(200); await s.shot('journeys-narrow'); await s.page.click('.journeys li:nth-child(3) button'); await s.wait(400); assert.equal(await now(), 'Sound and music')
     r = await s.call('board', { journeys: [{ id: 'sound', remove: true }] }); await s.wait(300); assert.match(r.text, /2 journeys, 9 nodes/); assert.equal(await s.page.locator('.world .node').count() > 3, true)
   },
+  /** The person comes back: news, the way it went, and steps nobody works on. */
+  async back(s) {
+    const names = ['Ask', 'Draw', 'Build', 'Paint', 'Open']
+    await s.call('board', { title: 'Shed', nodes: names.map((title, i) => ({ id: title.toLowerCase(), title, at: { col: i, row: 0 } })), edges: names.slice(1).map((x, i) => ({ from: names[i].toLowerCase(), to: x.toLowerCase() })) })
+    const busy = on => s.events({ kind: 'busy', on }), text = q => s.page.locator(q).innerText()
+    await busy(true); await s.wait(500); await s.page.mouse.move(700, 200); await s.wait(1700); assert.equal(await s.page.locator('.news').count(), 0)
+    const say = u => s.call('update', { updates: [u] })
+    await say({ node: 'ask', state: 'done' }); await s.wait(2100); await say({ node: 'draw', state: 'working' }); await s.wait(2100); await say({ node: 'draw', state: 'done' }); await say({ node: 'build', state: 'working', now: 'Sawing' })
+    await s.page.mouse.move(720, 220); await s.page.waitForSelector('.news')
+    await s.until(async () => /3 steps have news/.test(await text('.news')), 'three steps with news'); assert.equal(await s.page.locator('.node.fresh').count(), 3); await s.wait(1200); await s.shot('back-news')
+    await s.page.click('.news .button'); await s.page.waitForSelector('.replay'); await s.wait(300)
+    assert.equal(await s.page.locator('.node[data-state=done]').count(), 0, 'begins before the news')
+    await s.wait(2300); await s.shot('back-replay')
+    await s.until(async () => /2 of 5 done/.test(await text('.replay')), 'the end of the replay')
+    await s.page.keyboard.press('ArrowLeft'); await s.page.keyboard.press('ArrowLeft'); assert.match(await text('.replay'), /1 of 5 done/)
+    await s.page.keyboard.press('Escape'); await s.page.waitForSelector('.progress'); assert.equal(await s.page.locator('.news').count(), 0, 'told once')
+    // The turn ends with a step still "working": the board says so at once, and Claude hears of it once.
+    assert.equal(await s.page.locator('.breath').count(), 1)
+    const r = await busy(false); assert.match(r.remind, /"Build" \(build\) still says "working"/)
+    await s.until(async () => (await text('[data-node=build] small')) === 'Paused', 'paused'); assert.equal(await s.page.locator('.breath').count(), 0); await s.shot('back-paused')
+    assert.equal((await s.post('/v1/events', { events: [] })).remind, undefined); assert.equal(s.heard.length, 0)
+  },
+  /** The person changes the board with their own hands. */
+  async hands(s) {
+    const pic = '<svg viewBox="0 0 138 100"><path d="M10 100V20H128V100Z" fill="#8a7"/></svg>'
+    await s.call('board', { title: 'Hands', nodes: ['One', 'Two', 'Three', 'Four', 'Five'].map((title, i) => ({ id: title.toLowerCase(), title, picture: i % 2 ? pic : undefined })).concat({ id: 'stray', title: 'Stray thought' }), edges: [['one', 'two'], ['two', 'three'], ['three', 'four'], ['four', 'five']].map(([from, to]) => ({ from, to })) })
+    await s.wait(500); assert.equal(await s.page.locator('.tray').count(), 1); await s.shot('hands-tray')
+    const at = id => s.page.locator(`[data-node=${id}]`).evaluate(e => [parseFloat(e.style.left) / 244, parseFloat(e.style.top) / 216])
+    const grab = async (id, dx, dy, end = true) => { const b = await s.page.locator(`[data-node=${id}] .plate`).boundingBox(), k = await s.page.locator('.world').evaluate(e => new DOMMatrix(getComputedStyle(e).transform).a), x = b.x + b.width / 2, y = b.y + 12; await s.page.mouse.move(x, y); await s.page.mouse.down(); await s.page.mouse.move(x + 20, y + 10); await s.page.mouse.move(x + dx * 244 * k, y + dy * 216 * k, { steps: 6 }); if (end) await s.page.mouse.up() }
+    await s.page.click('.corner .button:has-text("Arrange")')
+    await grab('three', 0.06, 1.04, false); await s.wait(100); assert.equal(await s.page.locator('.target[data-ok=true]').count(), 1); await s.shot('hands-drag'); await s.page.mouse.up(); await s.wait(300)
+    assert.deepEqual(await at('three'), [2, 1], 'put on the grid'); assert.deepEqual(await at('four'), [3, 0], 'the others stay')
+    await grab('five', -1, 0); await s.wait(300); assert.deepEqual(await at('five'), [4, 0], 'not on top of another'); assert.match(await s.page.innerText('.toast'), /no room/)
+    await s.page.focus('[data-node=five] .nodebutton'); await s.page.keyboard.press('ArrowDown'); await s.wait(300); assert.deepEqual(await at('five'), [4, 1])
+    await s.page.keyboard.press('Control+z'); await s.wait(300); assert.deepEqual(await at('five'), [4, 0], 'taken back')
+    await s.page.click('.arranging .button'); await s.page.click('[data-node=two] .nodebutton'); await s.wait(500)
+    await s.page.click('.inspector .title button'); await s.page.fill('.inspector .namefield', 'Second'); await s.page.keyboard.press('Enter'); await s.wait(200)
+    assert.equal(await s.page.innerText('[data-node=two] .plate b'), 'Second'); await s.shot('hands-inspector')
+    let r = await s.call('board', { nodes: [{ id: 'two', title: 'Agent name' }, { id: 'three', at: { col: 0, row: 4 } }] })
+    assert.match(r.text, /renamed the step two from "Two" to "Second"/); assert.match(r.text, /moved "Three" \(three\)/); assert.match(r.text, /chose its place/); assert.doesNotMatch(r.text, /five/, 'what was taken back is not told')
+    await s.wait(200); assert.equal(await s.page.innerText('[data-node=two] .plate b'), 'Second'); assert.deepEqual(await at('three'), [2, 1])
+    await s.page.selectOption('.inspector .pick select', ''); await s.page.waitForSelector('.journeys'); assert.equal(await s.page.locator('.journeys .sign').count(), 2)
+    await s.page.click('.journeys [aria-current=page]'); await s.page.fill('.journeys .namefield', 'The main road'); await s.page.keyboard.press('Enter'); await s.wait(300); assert.equal(await s.page.innerText('.journeys [aria-current=page] b'), 'The main road')
+    r = await s.call('update', { updates: [] }); assert.match(r.text, /a new journey, journey-2\. Give it a name/); assert.match(r.text, /named the journey journey-1 "The main road"/); assert.equal(s.heard.length, 0, 'starts no work')
+    await s.page.keyboard.press('Control+z'); await s.page.keyboard.press('Control+z'); await s.wait(300); assert.equal(await s.page.locator('.journeys').count(), 0)
+    assert.match((await s.call('update', { updates: [] })).text, /took this change back/)
+  },
   async sealed(s) {
     await s.call('board', small)
     const html = `<p>x</p><script>(async()=>{const out=[];
@@ -194,7 +241,7 @@ const parts = {
 }
 const which = process.argv[2]
 if (which) {
-  const s = await linked({ env: { DIORAMA_TEST: which } }), t = Date.now()
+  const s = await linked({ env: { DIORAMA_TEST: which, ...(which === 'back' ? { DIORAMA_AWAY: '3000' } : {}) } }), t = Date.now()
   try { await parts[which](s); if (s.errors.length) throw new Error(`the window reported: ${s.errors.join(' | ')}`); console.log(`pass ${which} ${((Date.now() - t) / 1000).toFixed(1)}s`) }
   catch (e) { process.exitCode = 1; console.log(`FAIL ${which}: ${String(e.stack ?? e).slice(0, 900)}`); await s.shot(`fail-${which}`).catch(() => {}) }
   finally { await s.close().catch(() => {}) }

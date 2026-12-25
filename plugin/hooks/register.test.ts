@@ -4,7 +4,7 @@ import { register } from './register'
 import { agentFrom, nowFrom } from './words'
 
 const LINK = { version: 1, port: 4711, token: 'a'.repeat(43) }
-interface Options { open?: boolean; board?: boolean; launch?: number; lines?: string; reply?: object }
+interface Options { remind?: string; open?: boolean; board?: boolean; launch?: number; lines?: string; reply?: object }
 
 /** The world beneath the mod: the window's file and server, and the engine's answers. */
 function world(on: On, o: Options = {}) {
@@ -40,6 +40,7 @@ function world(on: On, o: Options = {}) {
     if (pathname === '/v1/hello') return ok({ version: 1, board: o.board ?? false })
     if (pathname === '/v1/listen') { if (o.lines) { const l = o.lines; o.lines = undefined as never; return ok(l) } await clock.sleep(1e9); return ok('') }
     seen.posts.push({ path: pathname, body: JSON.parse(String(e.init?.body ?? 'null')), headers: e.init?.headers })
+    if (pathname === '/v1/events' && o.remind) { const remind = o.remind; o.remind = undefined as never; return ok({ remind }) }
     return ok(pathname === '/v1/call' ? o.reply ?? { text: 'Noted.' } : {})
   })
   return { seen, clock, close: () => { isOpen = false } }
@@ -165,6 +166,23 @@ test('the button opens a closed window with the same board; Claude hears of it w
   await $.prompt.submit({ text: 'go on' } as any); await $.prompt.submit({ text: 'and on' } as any)
   expect(seen.prompts[0].context.join()).toContain('opened the Diorama window again')
   expect(seen.prompts[1].context ?? []).toEqual([])
+})
+
+test('what the board wants Claude to know goes along with the next tool or message, once, and never starts a turn', async ($, on) => {
+  const o: Options = { open: true, board: true, remind: 'Paint says working' }
+  const { seen, clock } = world(on, o)
+  on('tool.call', () => ({ result: 'read' }) as any)
+  await start($)
+  await $.session.append({ uuid: 'r1', door: 'response', origin: { kind: 'model', model: 'm' }, message: { type: 'assistant', content: [{ type: 'tool_use', id: 't', name: 'Read', input: {} }] } } as any)
+  await clock.advance(200)
+  expect(((await $.tool.call({ tool: 'Read', agentId: 'a1' } as any)) as any).context ?? []).toEqual([])
+  const read = await $.tool.call({ tool: 'Read' } as any) as any
+  expect(read.result).toBe('read'); expect(read.context).toEqual(['Paint says working'])
+  expect(((await $.tool.call({ tool: 'Read' } as any)) as any).context ?? []).toEqual([])
+  expect(seen.prompts).toEqual([])
+  o.remind = 'The user renamed Paint'
+  await $.prompt.submit({ text: 'go on' } as any)
+  expect(seen.prompts[0].context).toEqual(['The user renamed Paint'])
 })
 
 test('a button that cannot open the window says why, and can be pressed again', async ($, on) => {

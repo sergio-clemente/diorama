@@ -1,35 +1,20 @@
-import { layoutNodes } from './layout'
+import { SMALL, groupsOf, layoutNodes } from './layout'
 import type { Board, BoardNode, Journey, Stop } from './types'
 
 /** One journey, cut out as a board of its own: only its steps, lines, tracks and stops. */
 export interface Page { id: string; title?: string | undefined; board: Board }
 
-/** Steps joined by lines, in the order they were added. */
-function groups(b: Pick<Board, 'nodes' | 'edges'>): string[][] {
-  const next = new Map<string, string[]>(b.nodes.map(n => [n.id, []]))
-  for (const e of b.edges) { next.get(e.from)?.push(e.to); next.get(e.to)?.push(e.from) }
-  const seen = new Set<string>()
-  return b.nodes.flatMap(n => {
-    if (seen.has(n.id)) return []
-    const group = [n.id]
-    seen.add(n.id)
-    for (let i = 0; i < group.length; i++) for (const x of next.get(group[i]!)!) if (!seen.has(x)) { seen.add(x); group.push(x) }
-    return [group]
-  })
-}
-
-/** Fewer steps than this, joined to nothing else, are loose steps and no journey. */
-const SMALL = 4
 /**
  * The journeys of a board whose agent named none: each large group of steps that no line joins to the others. Loose steps go
- * with the group they are drawn nearest to. A board that stands on a drawing is one place, so it is never taken apart.
+ * with the group they are drawn nearest to, or the first. A board that stands on a drawing is one place, so it is never taken apart.
  */
 function found(b: Board): Map<string, string> {
-  const all = groups(b), big = all.filter(g => g.length >= SMALL)
+  const all = groupsOf(b), big = all.filter(g => g.length >= SMALL)
   if (b.look.ground || big.length < 2) return new Map(b.nodes.map(n => [n.id, 'journey-1']))
   const cells = layoutNodes(b)
   const far = (a: string, c: string) => { const [p, q] = [cells.get(a)!, cells.get(c)!]; return Math.hypot(p.col - q.col, p.row - q.row) }
-  const home = (g: string[]) => big.map((h, i) => ({ i, d: Math.min(...g.flatMap(a => h.map(c => far(a, c)))) })).sort((x, y) => x.d - y.d)[0]!.i
+  const placed = new Set(b.nodes.filter(n => n.at).map(n => n.id))
+  const home = (g: string[]) => !g.some(id => placed.has(id)) ? 0 : big.map((h, i) => ({ i, d: Math.min(...g.flatMap(a => h.map(c => far(a, c)))) })).sort((x, y) => x.d - y.d)[0]!.i
   return new Map(all.flatMap(g => { const i = big.includes(g) ? big.indexOf(g) : home(g); return g.map(id => [id, `journey-${i + 1}`] as [string, string]) }))
 }
 

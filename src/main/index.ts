@@ -1,12 +1,15 @@
-import { BrowserWindow, app, ipcMain, net, protocol } from 'electron'
+import { BrowserWindow, app, ipcMain, net, powerMonitor, protocol } from 'electron'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEFAULT_LOOK, applyBoard, applyEvent, applyScene, applyUpdate, isUrgent, newBoard, newId, wordsFor, type SessionEvent } from '../shared/model'
+import { QUIET, doubtsOf, wordsForDoubts } from '../shared/doubts'
+import { applyEdit, type Edited } from '../shared/edit'
+import { newsSince, remembering } from '../shared/history'
 import { pagesOf, type Page } from '../shared/journeys'
 import { FONTS, type Ask, type Board, type Feedback, type FontKey, type Issue, type Look, type Snapshot, type Stage, type StageCommand, type UserAction, type ViewId } from '../shared/types'
 import { introduce, register } from './identity'
-import { HOME, flushBoards, getBoard, loadBoards, putBoard, shelf, readJson, writeJson } from './store'
+import { HOME, flushBoards, getBoard, loadBoards, look as lookedAt, putBoard, seenAt, shelf, readJson, writeJson } from './store'
 import { startServer, tell, type Reply } from './server'
 import { ORIGIN, emptyStage, guard, isInUse, noteActive, notify, openWindow, paint, prefs, restoreWindow, sealSession, setMini, shapeWindow, theWindow, windowState, type WindowState } from './window'
 
@@ -19,7 +22,7 @@ let settings = readJson<{ language?: 'en' | 'pt' }>(SETTINGS) ?? {}
 let current: string | undefined
 let stage: Stage = emptyStage()
 const bySession = new Map<string, string>()
-const undo: { stage: Stage; look?: { id: string; look: Board['look'] }; window: WindowState | null }[] = []
+const undo: ({ stage: Stage; look?: { id: string; look: Board['look'] }; window: WindowState | null } | { edited: Edited })[] = []
 
 const strings = (): 'en' | 'pt' => settings.language ?? (app.getLocale().toLowerCase().startsWith('pt') ? 'pt' : 'en')
 const snapshot = (id = current): Snapshot => ({ board: getBoard(id) ?? null, stage, shelf: shelf(), strings: strings() })
@@ -31,7 +34,7 @@ function push(): void {
   setTimeout(() => { queued = false; theWindow()?.webContents.send('state', snapshot()) }, 30)
 }
 const command = (c: StageCommand) => theWindow()?.webContents.send('command', c)
-function save(b: Board): void { putBoard(b); push() }
+function save(b: Board): void { putBoard(remembering(getBoard(b.id), b, Date.now())); push() }
 function show(id: string): void { current = id; paint(getBoard(id) ?? null); push() }
 
 // --- the window -----------------------------------------------------------------------------------------------------
@@ -63,6 +66,12 @@ function remember(): void {
 function undoOne(): void {
   const u = undo.pop()
   if (!u) return
+  if ('edited' in u) {
+    const b = getBoard(u.edited.board.id)
+    if (!b) return
+    const back = u.edited.undo(b), untold = b.feedback.some(f => f.kind === 'edit' && f.state === 'queued' && f.on === u.edited.on)
+    return save({ ...back, feedback: untold ? b.feedback.filter(f => !(f.kind === 'edit' && f.state === 'queued' && f.on === u.edited.on)) : tellEdit(b.feedback, u.edited.on, `The user took this change back: ${u.edited.said}`) })
+  }
   const wasMini = stage.mini
   stage = { ...u.stage, hold: stage.hold }
   if (wasMini !== stage.mini) setMini(stage.mini)
@@ -72,8 +81,24 @@ function undoOne(): void {
   push()
 }
 
+// --- when the user is away ------------------------------------------------------------------------------------------
+
+/** Away for longer than this, the person is told what changed. */
+const AWAY = Number(process.env.DIORAMA_AWAY) || 90_000
+function backAt(b: Board | undefined): void {
+  if (!b || b.isExample) return
+  const now = Date.now(), last = seenAt(b.id)
+  if (last !== undefined && now - last > AWAY && newsSince(b, last).length) command({ do: 'news', since: last })
+  lookedAt(b.id, now)
+}
+/** Someone who watches without touching anything sees what happens, too. */
+setInterval(() => { const b = getBoard(current); if (b && !b.isExample && theWindow()?.isFocused() && powerMonitor.getSystemIdleTime() < 60) lookedAt(b.id, Date.now()) }, 20_000).unref()
+
 // --- what the user does ---------------------------------------------------------------------------------------------
 
+/** What the person changed by hand reaches the agent with its next report; it is no reason to start new work. */
+const tellEdit = (all: Feedback[], on: string, text: string): Feedback[] => [...all.filter(f => !(f.kind === 'edit' && f.state === 'queued' && f.on === on)), { id: newId('f'), kind: 'edit' as const, on, text, state: 'queued' as const, at: Date.now() }].slice(-200)
+const isWord = (f: Feedback): boolean => f.state === 'queued' && f.kind !== 'edit'
 function deliver(b: Board, items: Feedback[], now: boolean): Board {
   if (!items.length) return b
   const ok = tell(b.session, { text: `From the Diorama board "${b.title}":\n${wordsFor(b, items)}`, now })
@@ -84,7 +109,15 @@ function act(a: UserAction): void {
   noteActive()
   const b = getBoard(current)
   switch (a.type) {
-    case 'active': return
+    case 'active': return backAt(b)
+    case 'edit': {
+      const r = b && !b.isExample ? applyEdit(b, a.edit, Date.now()) : null
+      if (!r) return push()
+      undo.push({ edited: r })
+      save({ ...r.board, feedback: tellEdit(r.board.feedback, r.on, r.said) })
+      if (a.edit.do === 'board-title') paint(r.board)
+      return command({ do: 'toast', text: strings() === 'pt' ? 'Alterado' : 'Changed', undo: true })
+    }
     case 'open-board': if (getBoard(a.id)) show(a.id); return
     case 'hold': stage = { ...stage, hold: a.on }; return push()
     case 'mini': return mini(a.on)
@@ -92,7 +125,7 @@ function act(a: UserAction): void {
     case 'undo': return undoOne()
     case 'reset-look': return resetLook()
     case 'language': settings = { ...settings, language: a.to }; writeJson(SETTINGS, settings); return push()
-    case 'send-queued': if (b) save(deliver(b, b.feedback.filter(f => f.state === 'queued'), true)); return
+    case 'send-queued': if (b) save(deliver(b, b.feedback.filter(isWord), true)); return
     case 'feedback': {
       if (!b || b.isExample) return
       const f: Feedback = { id: newId('f'), kind: a.kind, text: a.text.slice(0, 4000), state: 'queued', at: Date.now(), ...((a.ask ?? a.on) ? { on: a.ask ?? a.on! } : {}) }
@@ -112,15 +145,28 @@ const words = (issues: Issue[]): string => {
   return [fix.length ? `To fix:\n${fix.map(i => `- ${i.where}: ${i.text}`).join('\n')}` : '', hint.length ? `Worth knowing:\n${hint.map(i => `- ${i.where}: ${i.text}`).join('\n')}` : ''].filter(Boolean).join('\n')
 }
 
+const reminded = new Map<string, number>()
+/** What the agent should know without being asked: what the person changed by hand, and where the board may be wrong. Each is said once. */
+function reminder(id: string): string {
+  const b = getBoard(id), now = Date.now()
+  if (!b || b.isExample) return ''
+  const edits = b.feedback.filter(f => f.kind === 'edit' && f.state === 'queued')
+  if (edits.length) putBoard({ ...b, feedback: b.feedback.map(f => (edits.includes(f) ? { ...f, state: 'done' as const } : f)) })
+  const doubts = doubtsOf(b, now).filter(d => now - (reminded.get(`${id} ${d.node} ${d.why}`) ?? 0) > QUIET)
+  for (const d of doubts) reminded.set(`${id} ${d.node} ${d.why}`, now)
+  return [edits.length ? `On the Diorama board:\n${edits.map(f => `- ${f.text}`).join('\n')}` : '', wordsForDoubts(b, doubts, now)].filter(Boolean).join('\n\n')
+}
+
 /** What the user said while the agent worked reaches it here, with the answer to its own report. */
 function pickUp(id: string): string {
   const b = getBoard(id)
-  const waiting = b?.feedback.filter(f => f.state === 'queued') ?? []
-  if (!b || !waiting.length) return ''
+  const waiting = b?.feedback.filter(isWord) ?? [], more = reminder(id)
+  if (!b || !waiting.length) return more && `\n\n${more}`
   const ids = new Set(waiting.map(f => f.id))
-  putBoard({ ...b, feedback: b.feedback.map(f => (ids.has(f.id) ? { ...f, state: 'seen' as const } : f)) })
+  const fresh = getBoard(id)!
+  putBoard({ ...fresh, feedback: fresh.feedback.map(f => (ids.has(f.id) ? { ...f, state: 'seen' as const } : f)) })
   push()
-  return `\n\nThe user wrote on the board:\n${wordsFor(b, waiting)}\nAct on it, then report each with \`update\` (\`feedback: [{ id, reply }]\`).`
+  return `\n\nThe user wrote on the board:\n${wordsFor(b, waiting)}\nAct on it, then report each with \`update\` (\`feedback: [{ id, reply }]\`).${more && `\n\n${more}`}`
 }
 
 interface Checked { issues: Issue[]; image?: string }
@@ -280,19 +326,20 @@ const handlers = {
     }
     return agent ? reply : { ...reply, text: reply.text + pickUp(b.id) }
   },
-  events(body: Record<string, unknown>): void {
+  events(body: Record<string, unknown>): string {
     const session = String(body.session ?? '')
     let b = boardFor(session)
-    if (!b) return
+    if (!b) return ''
     const now = Date.now()
     for (const e of (Array.isArray(body.events) ? body.events : []) as SessionEvent[]) {
       b = applyEvent(b, e, now)
       // A turn that starts has read what was sent to it.
       if (e.kind === 'busy' && e.on) b = { ...b, feedback: b.feedback.map(f => (f.state === 'sent' ? { ...f, state: 'seen' as const } : f)) }
       // The turn ended with words still waiting: the natural pause they were waiting for.
-      if (e.kind === 'busy' && !e.on) b = deliver(b, b.feedback.filter(f => f.state === 'queued'), false)
+      if (e.kind === 'busy' && !e.on) b = deliver(b, b.feedback.filter(isWord), false)
     }
     save(b)
+    return reminder(b.id)
   },
   knows: (session: string): boolean => !!boardFor(session),
   listening(session: string): void {

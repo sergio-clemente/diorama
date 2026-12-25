@@ -158,7 +158,7 @@ export function checkScene(s: Scene): Issue[] {
 export function applyBoard(b: Board, raw: Raw, now: number): { board: Board; issues: Issue[] } {
   const issues: Issue[] = []
   const next: Board = { ...b, updatedAt: now }
-  next.title = str(raw.title, 90) ?? b.title
+  next.title = (b.held ? undefined : str(raw.title, 90)) ?? b.title
   next.goal = str(raw.goal, 500) ?? b.goal
   if (raw.look !== undefined) next.look = look(obj(raw.look), b.look, issues)
   if (Array.isArray(raw.views)) next.views = raw.views.filter((v): v is ViewId => VIEWS.includes(v as ViewId) && v !== 'overview' && v !== 'presentation').slice(0, 2)
@@ -167,7 +167,7 @@ export function applyBoard(b: Board, raw: Raw, now: number): { board: Board; iss
   const named = list(raw.journeys)
   next.journeys = merge(b.journeys ?? [], about && ![...(b.journeys ?? []), ...named].some(j => slug(j.id) === about) ? [...named, { id: about }] : named, (r, was) => {
     const id = (r.id as string | undefined) ?? slug(r.title)
-    return id ? clean<Journey>({ id, title: str(r.title, 40) ?? was?.title, ground: ground(r.ground, was?.ground, `journey ${id}`, issues) }) : null
+    return id ? clean<Journey>({ id, title: (was?.held ? undefined : str(r.title, 40)) ?? was?.title, held: was?.held, ground: ground(r.ground, was?.ground, `journey ${id}`, issues) }) : null
   }).slice(0, 12)
   next.tracks = merge(b.tracks, list(raw.tracks), (r, was) => {
     const id = r.id as string | undefined
@@ -175,7 +175,9 @@ export function applyBoard(b: Board, raw: Raw, now: number): { board: Board; iss
     return { id, title: str(r.title, 50) ?? was?.title ?? id, color: isHex(r.color) ? r.color : was?.color ?? next.look.palette.accent }
   })
   next.nodes = merge(b.nodes, list(raw.nodes), (r, was) => {
-    const title = str(r.title, 90) ?? was?.title
+    const title = (was?.held?.title ? undefined : str(r.title, 90)) ?? was?.title
+    const kept = was?.held && [r.title !== undefined && r.title !== was.title && was.held.title && 'name', r.at !== undefined && was.held.at && 'place', r.journey !== undefined && slug(r.journey) !== was.journey && was.held.journey && 'journey'].filter(Boolean)
+    if (kept?.length) issues.push({ level: 'hint', where: was!.id, text: `The user chose its ${kept.join(' and ')}, so that stays.` })
     if (!title) { issues.push({ level: 'fix', where: String(r.id ?? 'node'), text: 'A node needs a title.' }); return null }
     const at = obj(r.at), picture = drawing(r.picture, 40_000)
     if (r.picture && !picture) issues.push({ level: 'fix', where: String(r.id ?? title), text: 'A picture is one `<svg …>…</svg>` under 40 KB.' })
@@ -185,13 +187,14 @@ export function applyBoard(b: Board, raw: Raw, now: number): { board: Board; iss
       type: one(r.type, NODE_TYPES, was?.type ?? 'step'),
       state: one(r.state, STATES, was?.state ?? 'planned'),
       text: str(r.text, 700) ?? was?.text,
-      journey: slug(r.journey) ?? was?.journey ?? (was ? undefined : about),
+      saidAt: now,
+      journey: (was?.held?.journey ? undefined : slug(r.journey)) ?? was?.journey ?? (was ? undefined : about),
       track: slug(r.track) ?? was?.track,
       picture: r.picture === null ? undefined : picture ?? was?.picture,
       progress: num(r.progress) !== undefined ? Math.min(1, Math.max(0, num(r.progress)!)) : was?.progress,
       now: str(r.now, 140) ?? was?.now,
       by: str(r.by, 50) ?? was?.by,
-      at: num(at.col) !== undefined && num(at.row) !== undefined ? { col: num(at.col)!, row: num(at.row)! } : was?.at,
+      at: !was?.held?.at && num(at.col) !== undefined && num(at.row) !== undefined ? { col: num(at.col)!, row: num(at.row)! } : was?.at,
       items: Array.isArray(r.items) ? r.items.slice(0, 20).flatMap(i => { const text = str(typeof i === 'string' ? i : obj(i).text, 200); return text ? [{ text, ...(obj(i).done === true ? { done: true } : {}) }] : [] }) : was?.items,
       scene: slug(r.scene) ?? was?.scene,
     }), was?.state, now)
@@ -240,7 +243,7 @@ export function applyUpdate(b: Board, updates: Raw[], by: string | undefined, no
     const was = next.nodes[i]!
     const state = one(u.state, STATES, was.state)
     const node = stamp(clean({
-      ...was, state,
+      ...was, state, saidAt: now,
       progress: num(u.progress) !== undefined ? Math.min(1, Math.max(0, num(u.progress)!)) : was.progress,
       now: str(u.now, 140) ?? was.now, by: str(u.by, 50) ?? was.by ?? by,
       items: Array.isArray(u.done) ? was.items?.map(it => ((u.done as unknown[]).includes(it.text) ? { ...it, done: true } : it)) : was.items,
@@ -399,6 +402,7 @@ export function wordsFor(b: Board, items: Feedback[]): string {
       case 'skip': return `Please skip the step${name(f.on)}.${f.text ? ` ${f.text}` : ''}`
       case 'add': return `Please add a step${name(f.on)}: ${f.text}`
       case 'move': return `Please reorder${name(f.on)}: ${f.text}`
+      case 'edit': return f.text
       case 'pause': return 'Please pause: finish what you are in the middle of, then wait for me.'
       case 'resume': return 'Please continue.'
     }

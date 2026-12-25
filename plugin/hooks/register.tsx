@@ -23,7 +23,14 @@ const my = {
   waiting: undefined as string | undefined,
   /** Claude was told that the window is closed; `back` once the user has opened it again and Claude does not know yet. */
   closed: false, back: false,
+  /** What the window wants Claude to know: the user's own changes, and steps that look out of date. */
+  remind: '',
 }
+function keep(answer: Record<string, unknown> | null): boolean {
+  if (typeof answer?.remind === 'string') my.remind = [my.remind, answer.remind.slice(0, 6000)].filter(Boolean).join('\n\n')
+  return !!answer
+}
+const takeReminder = (): string[] => { const r = my.remind; my.remind = ''; return r ? [r] : [] }
 
 // --- the window ------------------------------------------------------------------------------------------------------
 
@@ -74,11 +81,10 @@ function tell($: Engine, event: SessionEvent): void {
 async function flush($: Engine): Promise<void> {
   const events = my.queue.splice(0)
   if (!events.length) return
-  const sent = my.link && (await ask($, my.link, '/v1/events', { session: my.session, events }))
-  if (sent) return
+  if (my.link && keep(await ask($, my.link, '/v1/events', { session: my.session, events }))) return
   // The window was closed, or closed and opened again on another port.
   my.link = await reach($)
-  if (my.link) { await ask($, my.link, '/v1/events', { session: my.session, events }); void listen($).catch(() => undefined) }
+  if (my.link) { keep(await ask($, my.link, '/v1/events', { session: my.session, events })); void listen($).catch(() => undefined) }
 }
 
 // --- what the user says on the board ---------------------------------------------------------------------------------
@@ -233,11 +239,19 @@ export const register: Register = on => {
     return <Box><Button key="open-board" label={(await read($, isOpening)) ? 'Opening Diorama…' : 'Open Diorama board'} onPress={() => reopen($)} /></Box>
   })
   on('prompt.submit', async ($, e, next) => {
-    if (!my.back) return next(e)
+    if (my.on && my.link) keep(await ask($, my.link, '/v1/events', { session: my.session, events: [] }, 800))
+    const extra = takeReminder()
+    if (!my.back) return next(extra.length ? { ...e, context: [...(e.context ?? []), ...extra] } : e)
     my.back = false
-    return next({ ...e, context: [...(e.context ?? []), 'The user opened the Diorama window again. Bring its board up to date with `update`, and keep it so while you work.'] })
+    return next({ ...e, context: [...(e.context ?? []), ...extra, 'The user opened the Diorama window again. Bring its board up to date with `update`, and keep it so while you work.'] })
   })
 
+  // A long turn that forgets the board is reminded with the answer of its next tool, not with a message of its own.
+  on('tool.call', async ($, e, next) => {
+    const r = await next(e)
+    if (!my.remind || r.deny !== undefined || (e as { agentId?: string }).agentId !== undefined) return r
+    return { ...r, context: [...(r.context ?? []), ...takeReminder()] } as typeof r
+  })
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) { my.busy = true; tell($, { kind: 'busy', on: true }) }
     return next(e)

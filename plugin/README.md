@@ -6,6 +6,9 @@ A living picture of what Claude is planning and doing. Type `/diorama` and a win
 - **Presentation** walks you through it stop by stop, with Claude's notes in the margin. Use the arrow keys, or press play.
 - **Journeys** keep separate work apart. When a board has more than one, each has its own page, map and presentation. Pick one from the signs at the top left, or press `Shift` with the left or right arrow.
 - **Scenes** open inside a step and explain it: how services talk to each other, what is in a file tree, what changes for the people who use it. You can go inside a part of a scene, too.
+- **Since you last looked.** When you come back, the board shows which steps changed and can play back how it happened. **Replay** goes through the whole work.
+- **It stays honest.** A step that says "Working" while nobody works on it is marked, and Claude is reminded to say how it stands.
+- **Change it yourself.** Rename steps and journeys, press **Arrange** to drag steps, or send a step to another journey. Claude is told, and leaves it as you set it. `Ctrl+Z` takes it back.
 - **You can answer back.** Comment on a step, answer a question, approve the plan, ask for an explanation, pause.
 
 ## Use

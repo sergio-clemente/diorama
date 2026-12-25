@@ -64,6 +64,10 @@ Start each agent's description with its step in brackets, `[orders-api] Build th
 
 Comments, changes, answers and approvals arrive as messages from them, or at the end of a tool answer. Act on each, then settle it: `update` with `feedback: [{ id, reply }]`. "Explain this" asks for a scene on that step. If they pause you, finish the thing in hand and stop.
 
+They can also change the board with their own hands: rename a step or a journey, move a step on the map or to another journey. You are told with your next tool or message. It is done already and needs no reply; leave it as they set it, and carry on.
+
+A board that is no longer true is worse than none. The window watches for steps that say `working` when nobody works on them, for finished parts and answered questions, shows the user that they are in doubt, and tells you. When it does, report how each one stands with your next step.
+
 Ask with `ask` when a choice is theirs, then end your turn if nothing else can move. You cannot answer for them. Claude's own permission prompts stay in Claude.
 
 ## The window is yours to shape

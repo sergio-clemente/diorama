@@ -33,6 +33,12 @@ export function loadBoards(examplesDir: string): void {
     }
   }
 }
+/** When the person last looked at each board. */
+const SEEN = path.join(HOME, 'seen.json')
+const seen = new Map(Object.entries(readJson<Record<string, number>>(SEEN) ?? {}))
+export const seenAt = (id: string): number | undefined => seen.get(id)
+export function look(id: string, now: number): void { seen.set(id, now); seenDirty = true; timer ??= setTimeout(flushBoards, 400) }
+let seenDirty = false
 export const getBoard = (id: string | undefined): Board | undefined => (id ? boards.get(id) : undefined)
 
 export function putBoard(b: Board): void {
@@ -46,6 +52,7 @@ export function flushBoards(): void {
   timer = undefined
   for (const id of dirty) { const b = boards.get(id); if (b) writeJson(path.join(BOARDS, `${id}.json`), b) }
   dirty.clear()
+  if (seenDirty) { seenDirty = false; writeJson(SEEN, Object.fromEntries([...seen].filter(([id]) => boards.has(id)))) }
 }
 export function dropBoard(id: string): void {
   boards.delete(id); dirty.delete(id)

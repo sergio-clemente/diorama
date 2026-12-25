@@ -36,14 +36,44 @@ function settle(cells: Map<string, Cell>, fixed: Set<string>): void {
   }
 }
 
+/** Steps joined by lines, in the order they were added. */
+export function groupsOf(b: Pick<Board, 'nodes' | 'edges'>): string[][] {
+  const next = new Map<string, string[]>(b.nodes.map(n => [n.id, []]))
+  for (const e of b.edges) { next.get(e.from)?.push(e.to); next.get(e.to)?.push(e.from) }
+  const seen = new Set<string>()
+  return b.nodes.flatMap(n => {
+    if (seen.has(n.id)) return []
+    const group = [n.id]
+    seen.add(n.id)
+    for (let i = 0; i < group.length; i++) for (const x of next.get(group[i]!)!) if (!seen.has(x)) { seen.add(x); group.push(x) }
+    return [group]
+  })
+}
+/** Fewer steps than this, joined to nothing else, are loose steps and no journey. */
+export const SMALL = 4
+/** Loose steps nobody gave a place: they stand together under the journey, not among its steps. */
+export function looseOf(b: Pick<Board, 'nodes' | 'edges'>): Set<string> {
+  const placed = new Set(b.nodes.filter(n => n.at).map(n => n.id)), all = groupsOf(b)
+  return all.some(g => g.length >= SMALL) ? new Set(all.filter(g => g.length < SMALL && !g.some(id => placed.has(id))).flat()) : new Set()
+}
+
 /** Places every node: by its track (row) and how far along the work it comes (column), unless the agent placed it. */
-export function layoutNodes(board: Pick<Board, 'nodes' | 'edges' | 'tracks'>): Map<string, Cell> {
+export function layoutNodes(board: Pick<Board, 'nodes' | 'edges' | 'tracks'> & { look?: Board['look'] }): Map<string, Cell> {
+  const loose = looseOf(board)
+  if (loose.size) {
+    const cells = layoutNodes({ ...board, nodes: board.nodes.filter(n => !loose.has(n.id)) })
+    const all = [...cells.values()], left = Math.floor(Math.min(...all.map(c => c.col))), wide = Math.max(5, Math.ceil(Math.max(...all.map(c => c.col))) - left + 1), land = board.look?.ground
+    const top = Math.max(Math.ceil(Math.max(...all.map(c => c.row))), land ? Math.ceil(land.at.row + land.size.rows) - 1 : -Infinity) + 1.5
+    const order = groupsOf({ nodes: board.nodes.filter(n => loose.has(n.id)), edges: board.edges }).flatMap(g => { const r = ranks(g, board.edges); return g.sort((a, b) => r.get(a)! - r.get(b)!) })
+    order.forEach((id, i) => cells.set(id, { col: left + (i % wide), row: top + Math.floor(i / wide) }))
+    return cells
+  }
   const rank = ranks(board.nodes.map(n => n.id), board.edges)
   const rowOf = new Map(board.tracks.map((t, i) => [t.id, i]))
   const cells = new Map<string, Cell>()
   const fixed = new Set<string>()
-  // Steps placed by hand may begin far down; the others join them there.
-  const rows = board.nodes.flatMap(n => (n.at ? [n.at.row] : [])), top = rows.length ? Math.floor(Math.min(...rows)) : 0
+  // When most steps are placed by hand, and begin far down, the others join them there.
+  const rows = board.nodes.flatMap(n => (n.at ? [n.at.row] : [])), top = rows.length > board.nodes.length / 2 ? Math.floor(Math.min(...rows)) : 0
   board.nodes.forEach((n: BoardNode) => {
     if (n.at) fixed.add(n.id)
     cells.set(n.id, n.at ?? { col: rank.get(n.id) ?? 0, row: top + (rowOf.get(n.track ?? '') ?? 0) })

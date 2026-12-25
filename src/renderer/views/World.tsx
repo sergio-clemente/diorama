@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { COL, ROW, layoutNodes, route, rowOf, thread, way, type Point, type Site } from '../../shared/layout'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { fits } from '../../shared/edit'
+import { COL, ROW, layoutNodes, looseOf, route, rowOf, thread, way, type Point, type Site } from '../../shared/layout'
 import type { Board, BoardNode } from '../../shared/types'
 import { steer, type Box, type Camera } from '../camera'
 import { Icon, STATE_ICON, type IconName } from '../ui/icons'
@@ -19,17 +20,17 @@ const TYPE_ICON: Partial<Record<BoardNode['type'], IconName>> = { decision: 'for
 export const drawn = (svg: string) => `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
 
 /** A step with a drawing of its own: the drawing says what it is, the badge how it stands. */
-function Picture({ node, svg }: { node: BoardNode; svg: string }) {
+function Picture({ node, svg, still }: { node: BoardNode; svg: string; still: boolean }) {
   return (
     <span className="mark pictured" aria-hidden="true">
       <img className="picture" alt="" draggable={false} src={drawn(svg)} />
-      <span className="badge">{node.state === 'working' && <i className="breath" />}<Icon name={node.state === 'planned' ? TYPE_ICON[node.type] ?? 'dot' : STATE_ICON[node.state]} size={16} /></span>
+      <span className="badge">{node.state === 'working' && !still && <i className="breath" />}<Icon name={node.state === 'planned' ? TYPE_ICON[node.type] ?? 'dot' : STATE_ICON[node.state]} size={16} /></span>
     </span>
   )
 }
 
 /** The mark of a node: its outline says what it is, its ring and icon say how it stands. */
-function Mark({ node }: { node: BoardNode }) {
+function Mark({ node, still }: { node: BoardNode; still: boolean }) {
   const big = node.type === 'milestone', r = big ? 28 : 21, size = 80, c = size / 2, len = 2 * Math.PI * r
   const icon: IconName = node.state === 'planned' ? TYPE_ICON[node.type] ?? 'dot' : STATE_ICON[node.state]
   const shape = (rad: number, props: React.SVGProps<SVGPathElement>) => {
@@ -39,7 +40,7 @@ function Mark({ node }: { node: BoardNode }) {
   }
   return (
     <span className="mark" aria-hidden="true">
-      {node.state === 'working' && <i className="breath" />}
+      {node.state === 'working' && !still && <i className="breath" />}
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
         {big && shape(r + 7, { className: 'halo' })}
         {shape(r, { className: 'base' })}
@@ -50,13 +51,52 @@ function Mark({ node }: { node: BoardNode }) {
   )
 }
 
-export function World({ board, cam, from = 0, selected, highlight, onSelect, onOpen, fade }: {
+const NONE: ReadonlyMap<string, string> = new Map(), NOBODY: ReadonlySet<string> = new Set()
+export function World({ board, cam, from = 0, selected, highlight, fresh = NOBODY, doubts = NONE, onPlace, onNoRoom, onSelect, onOpen, fade }: {
+  /** Steps with news since the person last looked. */ fresh?: ReadonlySet<string>
+  /** What to say of a step whose state may no longer be true. */ doubts?: ReadonlyMap<string, string>
+  /** While the person arranges the map: a step was put somewhere. */ onPlace?: ((id: string, at: { col: number; row: number }) => void) | undefined; onNoRoom?: () => void
   board: Board; cam: Camera; /** The side a turned page comes in from: 1 right, -1 left, 0 it was simply there. */ from?: number; selected?: string | undefined; highlight: string[]; onSelect: (id: string) => void; onOpen: (id: string, at: Point) => void; fade: boolean
 }) {
   const host = useRef<HTMLDivElement>(null), world = useRef<HTMLDivElement>(null)
   const t = useWords()
-  const places = useMemo(() => placesOf(board), [board.nodes, board.edges, board.tracks])
-  const { look } = board
+  const settled = useMemo(() => placesOf(board), [board.nodes, board.edges, board.tracks])
+  const { look } = board, row = rowOf(board)
+  /** The step in the person's hand, and the free place under it. */
+  const [held, setHeld] = useState<{ id: string; p: Point; to: { col: number; row: number }; ok: boolean; down: boolean }>()
+  useEffect(() => { if (held && !held.down) setHeld(undefined) }, [board.nodes])
+  const places = useMemo(() => (held ? new Map(settled).set(held.id, held.p) : settled), [settled, held])
+  const loose = useMemo(() => (board.nodes.length ? looseOf(board) : NOBODY), [board.nodes, board.edges])
+  const place = (id: string, to: { col: number; row: number }) => { if (fits(board, id, to)) onPlace?.(id, to); else { onNoRoom?.(); setHeld(undefined) } }
+  const drag = (id: string) => (e: React.PointerEvent<HTMLElement>) => {
+    if (!onPlace || e.button !== 0) return
+    e.preventDefault(); e.currentTarget.focus()
+    const el = e.currentTarget, start = settled.get(id)!, x0 = e.clientX, y0 = e.clientY
+    let now: typeof held
+    el.setPointerCapture(e.pointerId)
+    const move = (m: PointerEvent) => {
+      const k = cam.view.k, p = { x: start.x + (m.clientX - x0) / k, y: start.y + (m.clientY - y0) / k }
+      if (!now && Math.hypot(m.clientX - x0, m.clientY - y0) < 5) return
+      const to = { col: Math.round((p.x / COL) * 2) / 2, row: Math.round((p.y / row) * 2) / 2 }
+      now = { id, p, to, ok: fits(board, id, to), down: true }
+      setHeld(now)
+    }
+    const up = (m: PointerEvent) => {
+      el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up)
+      if (!now || m.type === 'pointercancel') return setHeld(undefined)
+      setHeld(now.ok ? { ...now, p: { x: now.to.col * COL, y: now.to.row * row }, down: false } : undefined)
+      place(id, now.to)
+    }
+    el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up)
+  }
+  const nudge = (id: string) => (e: React.KeyboardEvent) => {
+    const d = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, [number, number]>)[e.key]
+    if (!onPlace || !d || e.shiftKey) return
+    e.preventDefault()
+    const p = settled.get(id)!, c = { col: p.x / COL, row: p.y / row }
+    // Past the steps in the way, to the next free place.
+    for (let i = 1; i < 12; i++) { const to = { col: c.col + d[0] * i, row: c.row + d[1] * i }; if (fits(board, id, to)) return place(id, to) }
+  }
   const color = (track?: string) => board.tracks.find(x => x.id === track)?.color ?? look.palette.accent
   const byId = new Map(board.nodes.map(n => [n.id, n]))
   const lines = useMemo(() => {
@@ -96,6 +136,8 @@ export function World({ board, cam, from = 0, selected, highlight, onSelect, onO
     <div ref={host} className={`stagehost ${fade ? 'faded' : ''} ${from ? 'turned' : ''}`} style={{ '--from': from } as React.CSSProperties} aria-hidden={fade}>
       <div ref={world} className={`world nodes-${look.node}`}>
         {look.ground && <img className="ground" alt="" draggable={false} src={drawn(look.ground.svg)} style={{ left: look.ground.at.col * COL, top: look.ground.at.row * ROW, width: look.ground.size.cols * COL, height: look.ground.size.rows * ROW }} />}
+        {loose.size > 0 && (() => { const b = boxOf([...loose].map(id => settled.get(id)!)); return <div className="tray" style={{ left: b.x - 6, top: b.y - 34, width: b.w + 12, height: b.h + 40 }}><span>{t.loose}</span></div> })()}
+        {held?.down && <div className="target" data-ok={held.ok} style={{ left: held.to.col * COL, top: held.to.row * row }} />}
         <svg className={`lines ${look.edge === 'thread' ? 'over' : ''}`} width="1" height="1">
           {lines.map(e => {
             const to = byId.get(e.to)!, from = byId.get(e.from)!
@@ -103,18 +145,18 @@ export function World({ board, cam, from = 0, selected, highlight, onSelect, onO
             return <g key={e.id} data-from={e.from} data-to={e.to} className={`${look.edge} ${past ? 'past' : 'ahead'} ${lit && !(lit.has(e.from) && lit.has(e.to)) ? 'dim' : ''}`} style={{ color: color(e.track ?? to.track) }}><path className="bed" d={e.d} /><path className="rail" d={e.d} /></g>
           })}
         </svg>
-        {look.traveller !== 'none' && !fade && lines.filter(e => byId.get(e.to)!.state === 'working').map(e => (
+        {look.traveller !== 'none' && !fade && lines.filter(e => byId.get(e.to)!.state === 'working' && !doubts.has(e.to)).map(e => (
           <i key={e.id} className={`traveller ${look.traveller}`} style={{ offsetPath: `path('${e.d}')`, color: color(e.track ?? byId.get(e.to)!.track), animationDuration: `${7 * (look.pace ?? 1)}s` }} />
         ))}
         {board.nodes.map(n => {
           const p = places.get(n.id)!
           return (
-            <div key={n.id} data-node={n.id} data-target={n.id} data-state={n.state} data-type={n.type} className={`node ${selected === n.id ? 'selected' : ''} ${lit ? (lit.has(n.id) ? 'lit' : 'dim') : ''}`} style={{ left: p.x, top: p.y, '--track': color(n.track) } as React.CSSProperties}>
-              <button className="nodebutton" tabIndex={fade ? -1 : 0} aria-label={`${n.title}. ${t.states[n.state]}`} onClick={() => onSelect(n.id)} onDoubleClick={e => { if (n.scene && board.scenes[n.scene]) onOpen(n.id, { x: e.clientX, y: e.clientY }) }}>
-                {n.picture ? <Picture node={n} svg={n.picture} /> : <Mark node={n} />}
+            <div key={n.id} data-node={n.id} data-target={n.id} data-state={n.state} data-type={n.type} data-doubt={doubts.has(n.id) || undefined} className={`node ${selected === n.id ? 'selected' : ''} ${fresh.has(n.id) ? 'fresh' : ''} ${held?.id === n.id ? 'held' : ''} ${lit ? (lit.has(n.id) ? 'lit' : 'dim') : ''}`} style={{ left: p.x, top: p.y, '--track': color(n.track) } as React.CSSProperties}>
+              <button className="nodebutton" tabIndex={fade ? -1 : 0} aria-label={`${n.title}. ${doubts.get(n.id) ?? t.states[n.state]}`} onPointerDown={drag(n.id)} onKeyDown={nudge(n.id)} onClick={() => { if (!onPlace) onSelect(n.id) }} onDoubleClick={e => { if (!onPlace && n.scene && board.scenes[n.scene]) onOpen(n.id, { x: e.clientX, y: e.clientY }) }}>
+                {n.picture ? <Picture node={n} svg={n.picture} still={doubts.has(n.id)} /> : <Mark node={n} still={doubts.has(n.id)} />}
                 <span className="plate">
                   <b data-fit>{n.title}</b>
-                  <small>{t.states[n.state]}{n.by && n.state === 'working' ? `, ${n.by}` : ''}</small>
+                  <small>{doubts.get(n.id) ?? <>{t.states[n.state]}{n.by && n.state === 'working' ? `, ${n.by}` : ''}</>}</small>
                 </span>
               </button>
               {n.scene && board.scenes[n.scene] && <button className="peek" tabIndex={fade ? -1 : 0} title={t.openScene} aria-label={`${t.openScene}: ${n.title}`} onClick={() => { const r = host.current!.querySelector(`[data-node="${n.id}"] .mark`)!.getBoundingClientRect(); onOpen(n.id, { x: r.x + r.width / 2, y: r.y + r.height / 2 }) }}><Icon name="inside" size={15} /></button>}

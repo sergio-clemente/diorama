@@ -68,7 +68,9 @@ export interface Track { id: string; title: string; color: string }
 /** Steps joined by lines, from a start to an end. Each one has a page of its own, with its own map and presentation. */
 export interface Journey {
   id: string
-  title?: string
+  title?: string | undefined
+  /** The person named it: the agent cannot name it again. */
+  held?: boolean | undefined
   /** What its steps stand on. The look's own ground is that of the first journey. */
   ground?: Ground
 }
@@ -91,7 +93,9 @@ export interface BoardNode {
   /** Who works on it (an agent's name). */
   by?: string
   /** Place on the grid. Left out, the board places it. */
-  at?: { col: number; row: number }
+  at?: { col: number; row: number } | undefined
+  /** What the person set with their own hands; the agent cannot change it back. */
+  held?: { at?: boolean | undefined; title?: boolean | undefined; journey?: boolean | undefined } | undefined
   /** Checklist or results shown when opened. */
   items?: { text: string; done?: boolean }[]
   /** The scene inside this step. */
@@ -100,7 +104,20 @@ export interface BoardNode {
   sceneWanted?: boolean
   startedAt?: number
   endedAt?: number
+  /** When an agent last said anything about it. */
+  saidAt?: number
+  results?: Result[]
 }
+
+/** What a step produced. Pictures are copies kept beside the board; a file is only named, and shown in its folder. */
+export type Result = { id: string; title: string } & (
+  | { kind: 'picture'; src: string }
+  | { kind: 'compare'; before: string; after: string }
+  | { kind: 'file'; path: string }
+)
+
+/** Something that happened to a step, kept so that the board can be seen as it was. */
+export interface Moment { at: number; node: string; kind: 'added' | 'state' | 'scene' | 'result'; was?: NodeState; state?: NodeState }
 
 export interface BoardEdge { id: string; from: string; to: string; track?: string; label?: string }
 
@@ -194,7 +211,15 @@ export interface Ask {
   at: number
 }
 
-export type FeedbackKind = 'comment' | 'answer' | 'change' | 'pause' | 'resume' | 'explain' | 'skip' | 'add' | 'move'
+export type FeedbackKind = 'comment' | 'answer' | 'change' | 'pause' | 'resume' | 'explain' | 'skip' | 'add' | 'move' | 'edit'
+/** What the person changes on the board themselves. */
+export type Edit =
+  | { do: 'board-title'; title: string }
+  | { do: 'journey-title'; journey: string; title: string }
+  | { do: 'title'; node: string; title: string }
+  | { do: 'place'; node: string; at: { col: number; row: number } }
+  /** To another journey; an empty `to` is a new one. */
+  | { do: 'journey'; node: string; to: string }
 export interface Feedback {
   id: string
   kind: FeedbackKind
@@ -212,6 +237,8 @@ export interface LogLine { at: number; text: string; node?: string; by?: string 
 export interface Board {
   id: string
   title: string
+  /** The person chose the title. */
+  held?: boolean | undefined
   goal?: string
   look: Look
   /** Left out, or empty, the board finds them by itself. */
@@ -228,6 +255,7 @@ export interface Board {
   asks: Ask[]
   feedback: Feedback[]
   log: LogLine[]
+  history?: Moment[]
   session?: string
   live: boolean
   /** Whether the agent is working (a turn runs) right now. */
@@ -256,6 +284,8 @@ export type StageCommand =
   | { do: 'go'; journey?: string; node?: string; scene?: string; step?: number; fit?: true; zoom?: number }
   | { do: 'stop'; stop: string }
   | { do: 'play'; on: boolean }
+  /** The person is back: show what changed since. */
+  | { do: 'news'; since: number }
   | { do: 'highlight'; nodes: string[] }
   | { do: 'toast'; text: string; undo?: boolean }
 
@@ -268,6 +298,7 @@ export type UserAction =
   | { type: 'hold'; on: boolean }
   | { type: 'mini'; on: boolean }
   | { type: 'fullscreen'; on: boolean }
+  | { type: 'edit'; edit: Edit }
   | { type: 'undo' }
   | { type: 'reset-look' }
   | { type: 'language'; to: 'en' | 'pt' }

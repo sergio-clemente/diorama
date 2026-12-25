@@ -17,7 +17,8 @@ export interface Reply { text: string; image?: string; isError?: boolean }
 export interface Handlers {
   open(body: Record<string, unknown>): Promise<Reply>
   call(body: Record<string, unknown>): Promise<Reply>
-  events(body: Record<string, unknown>): void
+  /** Answers with what the agent should be reminded of, if anything. */
+  events(body: Record<string, unknown>): string
   listening(session: string): void
   /** Whether this session already has a board. */
   knows(session: string): boolean
@@ -65,7 +66,7 @@ export async function startServer(h: Handlers): Promise<() => void> {
       const body = await read(req)
       if (url.pathname === '/v1/open') return send(res, 200, await h.open(body))
       if (url.pathname === '/v1/call') return send(res, 200, await h.call(body))
-      if (url.pathname === '/v1/events') { h.events(body); return send(res, 200, {}) }
+      if (url.pathname === '/v1/events') { const remind = h.events(body); return send(res, 200, remind ? { remind } : {}) }
       send(res, 404, { text: 'no such thing' })
     })().catch(err => { if (!res.headersSent) send(res, 400, { text: `Diorama could not do that: ${String(err).slice(0, 200)}`, isError: true }) })
   })

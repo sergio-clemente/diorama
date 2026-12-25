@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { inkOn, luminance } from '../shared/color'
+import { doubtsOf } from '../shared/doubts'
+import { beatsOf, boardAt, newsSince } from '../shared/history'
 import { pagesOf, stateOf, walk } from '../shared/journeys'
 import { progressOf } from '../shared/model'
 import { FONTS, STATES, type Board, type Look, type Snapshot, type StageCommand, type Stop, type ViewId } from '../shared/types'
@@ -12,8 +14,9 @@ import { STRINGS, Words } from './strings'
 import { Asks } from './ui/Asks'
 import { Icon, STATE_ICON } from './ui/icons'
 import { Journeys } from './ui/Journeys'
+import { Newsletter, Replay, type Replaying } from './ui/Replay'
 import { Inspector, Margin, Progress, Shelf, Strip, type StripItem } from './ui/Panels'
-import { AgentsView, TimelineView } from './views/Lists'
+import { AgentsView, TimelineView, useNow } from './views/Lists'
 import { MiniMap, World, boxOf, placesOf } from './views/World'
 
 const STATE_COLORS = { planned: '#8E95B8', working: '#1F74D1', waiting: '#C26A00', blocked: '#A2456B', done: '#14806A', failed: '#C22F3D', skipped: '#7B8099' }
@@ -61,6 +64,18 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
   useEffect(() => { here.current.index = index }, [index, stack])
 
   const story = useMemo(() => (board ? storyOf(board, many) : []), [board, many])
+  // The board as it was, while the reader goes back through the work.
+  const [replay, setReplay] = useState<Replaying>(), [arranging, setArranging] = useState(false)
+  const beats = useMemo(() => (board ? beatsOf(board, replay?.since) : []), [board, replay?.since])
+  const beat = replay && beats[Math.min(replay.i, beats.length - 1)]
+  const shown = useMemo(() => (board && replay ? boardAt(board, beat ? beat.at : beats[0] ? beats[0].at - 1 : Date.now()) : board), [board, !!replay, beat])
+  // What happened while they were away.
+  const [since, setSince] = useState<number>()
+  const fresh = useMemo(() => new Set(beat ? beat.what.map(w => w.node) : whole && since !== undefined && !replay ? newsSince(whole, since).map(n => n.node.id) : []), [whole, since, beat, !!replay])
+  // Steps whose state may no longer be true say so.
+  const minute = Math.floor(useNow(!!whole?.live && !only) / 30_000)
+  const doubts = useMemo(() => new Map(!whole || replay || only ? [] : doubtsOf(whole, Date.now()).flatMap(d => [[d.node, d.why === 'quiet' ? t.quietFor(Math.round((Date.now() - d.since) / 60_000)) : t.doubts[d.why]!], [`${d.node} why`, d.why]] as [string, string][])), [whole, !!replay, minute, t])
+
   const top = stack.at(-1), scene = top && board?.scenes[top.scene], steps = scene?.steps ?? []
   const presenting = view === 'presentation', narrow = size.w < 980
   const current = story[Math.min(stop, story.length - 1)]
@@ -70,7 +85,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
   const notes = !board ? [] : scene ? board.notes.filter(n => n.on.startsWith(`${scene.id}:`) && (!steps.length || step?.focus?.includes(n.on.slice(scene.id.length + 1)) || picked === n.on.slice(scene.id.length + 1))).slice(0, 3)
     : presenting && current?.node ? board.notes.filter(n => n.on === current.node).slice(-3) : []
   const hasPages = many && !freeScene && view !== 'agents', bar = hasPages ? 46 : 0
-  const hasStrip = presenting || (freeScene && steps.length > 1)
+  const hasStrip = presenting || !!replay || (freeScene && steps.length > 1)
   const inset: Inset = {
     left: caption && !narrow ? 430 : 36, right: (notes.length && !narrow ? 340 : 36) + (!scene && !presenting && selected && !narrow ? 380 : 0),
     top: 72 + bar, bottom: (hasStrip ? 142 : 40) + (caption && narrow ? 170 : 0),
@@ -110,7 +125,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
   insetRef.current = inset
 
   // A board that opens, or whose plan grows before anyone touched the camera, is shown whole.
-  useEffect(() => { setStack(only?.scene ? [{ scene: only.scene }] : []); setSelected(undefined); setStop(0); setIndex(0); stops.current.clear(); requestAnimationFrame(() => fit(true)) }, [whole?.id])
+  useEffect(() => { setStack(only?.scene ? [{ scene: only.scene }] : []); setSelected(undefined); setStop(0); setIndex(0); setReplay(undefined); setArranging(false); setSince(undefined); stops.current.clear(); requestAnimationFrame(() => fit(true)) }, [whole?.id])
   useEffect(() => { if (!cam.touched && !presenting) fit(!board?.nodes.length || isCheck) }, [board?.nodes.length, size.w, size.h, room.left, room.right, room.bottom])
   useEffect(() => { const f = () => setSize({ w: innerWidth, h: innerHeight }); addEventListener('resize', f); return () => removeEventListener('resize', f) }, [])
 
@@ -133,6 +148,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
     }
   }, [story, goNode, cam, page?.id])
   const change = useCallback((v: ViewId) => {
+    setReplay(undefined); setArranging(false)
     setView(v); setPlaying(false); setStack([]); setByStop(false); setPicked(undefined); setSelected(undefined); setHighlight([])
     if (v === 'overview') fit()
   }, [fit])
@@ -148,6 +164,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
   const turn = (id: string | undefined, then?: () => void) => {
     const to = pages.findIndex(p => p.id === id)
     if (to < 0 || to === at) return then?.()
+    setReplay(undefined)
     turned.current.way = to > at ? 1 : -1; turned.current.then = then
     if (!then) { setPlaying(false); setFollow(false) }
     setStack([]); setByStop(false); setPicked(undefined); setSelected(undefined); setHighlight([])
@@ -184,6 +201,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
       if (!presenting) setView('presentation')
       if (to >= 0) turn(pages[to]!.id, () => setTimeout(() => live.current.goStop(all[to]!), 30))
     }
+    if (c.do === 'news') setSince(old => old ?? c.since)
     if (c.do === 'highlight') turn(c.nodes.some(n => homeOf(n) === page?.id) ? page?.id : homeOf(c.nodes[0]), () => setHighlight(c.nodes))
     if (c.do === 'toast') setToast({ text: c.text, undo: c.undo, n: Date.now() })
     if (c.do === 'go') {
@@ -217,9 +235,12 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
 
   const press = useRef((_: KeyboardEvent) => {})
   press.current = e => {
-    const typing = (e.composedPath()[0] as HTMLElement).matches?.('input, textarea')
-    if (e.key === 'Escape') { if (typing) (document.activeElement as HTMLElement)?.blur(); else if (shelf) setShelf(false); else if (stack.length && freeScene) back(); else if (selected) setSelected(undefined); else if (presenting) change('overview'); return }
+    const typing = (e.composedPath()[0] as HTMLElement).matches?.('input:not([type=range]), textarea, select')
+    if (e.key === 'Escape') { if (typing) (document.activeElement as HTMLElement)?.blur(); else if (shelf) setShelf(false); else if (stack.length && freeScene) back(); else if (replay) setReplay(undefined); else if (arranging) setArranging(false); else if (selected) setSelected(undefined); else if (presenting) change('overview'); return }
+    if (!typing && (e.ctrlKey || e.metaKey) && e.key === 'z') { act({ type: 'undo' }); return }
     if (typing || e.ctrlKey || e.metaKey || e.altKey) return
+    if (replay && ['ArrowRight', 'ArrowLeft'].includes(e.key) && !e.shiftKey) { e.preventDefault(); setReplay({ ...replay, playing: false, i: Math.max(-1, Math.min(beats.length - 1, replay.i + (e.key === 'ArrowRight' ? 1 : -1))) }); return }
+    if (arranging && e.shiftKey === false && e.key.startsWith('Arrow')) return
     if (e.shiftKey && many && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); turn(pages[at + (e.key === 'ArrowRight' ? 1 : -1)]?.id); return }
     if (['ArrowRight', 'PageDown', 'ArrowLeft', 'PageUp'].includes(e.key) && (freeScene || presenting)) { e.preventDefault(); setPlaying(false); setFollow(false); move(e.key === 'ArrowRight' || e.key === 'PageDown' ? 1 : -1) }
     else if (e.key === 'f' || e.key === '0') fit()
@@ -235,11 +256,12 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
     let i: ReturnType<typeof setTimeout>, told = 0
     const wake = () => { setIdle(false); clearTimeout(i); i = setTimeout(() => setIdle(true), 2600); if (Date.now() - told > 1500) { told = Date.now(); act({ type: 'active' }) } }
     const events = ['pointermove', 'pointerdown', 'keydown', 'wheel'] as const
-    events.forEach(e => addEventListener(e, wake, { passive: true })); wake()
+    events.forEach(e => addEventListener(e, wake, { passive: true })); i = setTimeout(() => setIdle(true), 2600)
     return () => { clearTimeout(i); events.forEach(e => removeEventListener(e, wake)) }
   }, [])
 
-  if (!board || !whole) return <Words.Provider value={t}><div className="app empty" style={varsOf(EMPTY)}><div className="titlebar" /><div className="hello"><h1>{t.noBoards}</h1><p>{t.noBoardsText}</p></div></div></Words.Provider>
+  const startReplay = (from: number) => { setSelected(undefined); setArranging(false); setSince(undefined); setReplay({ since: from, i: -1, playing: true }); if (!cam.touched) fit() }
+  if (!board || !whole || !shown) return <Words.Provider value={t}><div className="app empty" style={varsOf(EMPTY)}><div className="titlebar" /><div className="hello"><h1>{t.noBoards}</h1><p>{t.noBoardsText}</p></div></div></Words.Provider>
   const { look } = whole, progress = progressOf(whole), full = size.h >= screen.height - 2
   const node = board.nodes.find(n => n.id === selected)
   const stripItems: StripItem[] = freeScene ? steps.map((s, i) => ({ id: String(i), title: s.title })) : story.map(s => { const n = board.nodes.find(x => x.id === s.node); return { id: s.id, title: s.title, chapter: s.chapter, color: board.tracks.find(x => x.id === n?.track)?.color, state: n?.state } })
@@ -263,9 +285,9 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
 
   return (
     <Words.Provider value={t}>
-      <div className={`app ${full && presenting && idle ? 'idle' : ''} ${narrow ? 'narrow' : ''}`} style={varsOf(look)} data-view={view} data-pages={hasPages} data-inside={!!scene} data-caption={!!caption?.title} data-look={look.node} data-face={look.type.display}>
+      <div className={`app ${full && presenting && idle ? 'idle' : ''} ${narrow ? 'narrow' : ''}`} style={varsOf(look)} data-view={view} data-pages={hasPages} data-arranging={arranging} data-inside={!!scene} data-caption={!!caption?.title} data-look={look.node} data-face={look.type.display}>
         <Backdrop layers={look.backdrop} cam={cam} progress={progress} />
-        {(view === 'overview' || presenting) && <World key={page?.id} from={turned.current.way} board={board} cam={cam} selected={selected} highlight={presenting && current?.node && !scene ? [current.node, ...(current.frame ?? [])] : highlight} fade={!!scene} onSelect={id => { if (presenting) { const i = story.findIndex(s => s.node === id); if (i >= 0) goStop(i) } else select(id) }} onOpen={(id, from) => { const n = board.nodes.find(x => x.id === id); if (n?.scene) open({ scene: n.scene, from }) }} />}
+        {(view === 'overview' || presenting) && <World key={page?.id} from={turned.current.way} board={shown} fresh={fresh} doubts={doubts} {...(arranging ? { onPlace: (id: string, to: { col: number; row: number }) => act({ type: 'edit', edit: { do: 'place', node: id, at: to } }), onNoRoom: () => setToast({ text: t.noRoom, n: Date.now() }) } : {})} cam={cam} selected={selected} highlight={presenting && current?.node && !scene ? [current.node, ...(current.frame ?? [])] : highlight} fade={!!scene} onSelect={id => { if (presenting) { const i = story.findIndex(s => s.node === id); if (i >= 0) goStop(i) } else select(id) }} onOpen={(id, from) => { const n = board.nodes.find(x => x.id === id); if (n?.scene) open({ scene: n.scene, from }) }} />}
         {view === 'timeline' && <TimelineView board={board} onSelect={select} />}
         {view === 'agents' && <AgentsView board={whole} onSelect={select} />}
         {top && scene && <SceneStage key={`${stack.length}-${top.scene}`} board={board} opened={top} index={index} inset={inset} picked={picked} onPick={id => setPicked(id === picked ? undefined : id)} onOpen={o => open(o, true)} {...(onProblem ? { onProblem } : {})} />}
@@ -280,7 +302,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
             <button className="skybutton" onClick={() => act({ type: 'fullscreen', on: !full })} title={t.full} aria-label={t.full}><Icon name="full" /></button>
           </span>
         </header>
-        {hasPages && <Journeys pages={pages} at={at} narrow={narrow} onGo={id => turn(id)} />}
+        {hasPages && <Journeys pages={pages} at={at} narrow={narrow} fresh={replay ? NOTHING : fresh} onGo={id => turn(id)} />}
 
         {stack.length > 0 && freeScene && <nav className="trail" aria-label={t.back}>
           <button className="button" onClick={back}><Icon name="left" />{stack.length > 1 ? board.scenes[stack.at(-2)!.scene]?.title ?? t.back : presenting ? current?.title ?? t.back : t.overview}</button>
@@ -291,16 +313,19 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
           {presenting && !freeScene && stop >= story.length - 1 && pages[at + 1] && <button className="button" onClick={() => turn(pages[at + 1]!.id)}>{t.nextJourney}: {pages[at + 1]!.title ?? `${t.journey} ${at + 2}`}<Icon name="right" /></button>}
         </section>}
         {notes.length > 0 && !narrow && <Margin notes={notes} board={board} />}
-        {hasStrip && <Strip items={stripItems} at={freeScene ? index : stop} playing={playing} onPlay={() => setPlaying(!playing)} onGo={i => { setPlaying(false); setFollow(false); if (freeScene) goStep(i); else goStop(i) }} extra={presenting && !freeScene && board.live ? <button className="iconbutton" aria-pressed={follow} onClick={() => setFollow(!follow)} title={follow ? t.following : t.follow} aria-label={t.follow}><Icon name="follow" /></button> : undefined} />}
+        {replay && <Replay board={board} shown={shown} beats={beats} at={replay} onChange={setReplay} onClose={() => setReplay(undefined)} />}
+        {arranging && <div className="panel arranging"><span>{t.arranging}</span><button className="button main" onClick={() => setArranging(false)}>{t.finish}</button></div>}
+        {hasStrip && !replay && <Strip items={stripItems} at={freeScene ? index : stop} playing={playing} onPlay={() => setPlaying(!playing)} onGo={i => { setPlaying(false); setFollow(false); if (freeScene) goStep(i); else goStop(i) }} extra={presenting && !freeScene && board.live ? <button className="iconbutton" aria-pressed={follow} onClick={() => setFollow(!follow)} title={follow ? t.following : t.follow} aria-label={t.follow}><Icon name="follow" /></button> : undefined} />}
 
-        {view === 'overview' && !scene && board.nodes.length > 0 && <>
-          {!stage.hidden.includes('progress') && <Progress board={board} onSelect={select} />}
+        {view === 'overview' && !scene && !replay && board.nodes.length > 0 && <>
+          {since !== undefined && newsSince(whole, since).length ? <Newsletter board={whole} pages={pages} since={since} onSelect={select} onReplay={() => { const first = newsSince(whole, since)[0]!.node.id, home = fresh.size && board.nodes.some(n => fresh.has(n.id)) ? page?.id : homeOf(first); turn(home, () => startReplay(since)) }} onClose={() => setSince(undefined)} />
+            : !stage.hidden.includes('progress') && <Progress board={board} doubts={doubts} onSelect={select} />}
           <div className="corner">
             {key && <ul className="panel key">{STATES.map(s => <li key={s} data-state={s}><i><Icon name={STATE_ICON[s]} size={13} /></i>{t.states[s]}</li>)}</ul>}
             {!stage.hidden.includes('minimap') && !narrow && !node && <div className="panel map"><MiniMap board={board} cam={cam} /></div>}
-            {!node && <div className="row">{!stage.hidden.includes('legend') && <button className="button" aria-pressed={key} onClick={() => setKey(!key)}><Icon name="key" />{t.key}</button>}<button className="button" onClick={() => fit()}><Icon name="fit" />{t.fit}</button></div>}
+            {!node && <div className="row">{!stage.hidden.includes('legend') && <button className="button" title={t.key} aria-pressed={key} onClick={() => setKey(!key)}><Icon name="key" />{t.key}</button>}{beats.length > 1 && <button className="button" title={t.replay} onClick={() => startReplay(0)}><Icon name="replay" />{t.replay}</button>}{!board.isExample && <button className="button" title={t.arrange} aria-pressed={arranging} onClick={() => setArranging(!arranging)}><Icon name="move" />{t.arrange}</button>}<button className="button" title={t.fit} onClick={() => fit()}><Icon name="fit" />{t.fit}</button></div>}
           </div>
-          {node && <Inspector board={board} node={node} onClose={() => setSelected(undefined)} onOpen={() => open({ scene: node.scene!, from: centerOf(node.id) })} />}
+          {node && <Inspector board={board} pages={pages} doubt={doubts.get(node.id)} node={node} onClose={() => setSelected(undefined)} onOpen={() => open({ scene: node.scene!, from: centerOf(node.id) })} />}
         </>}
         {!board.nodes.length && <div className="hello"><h1>{t.emptyTitle}</h1><p>{t.emptyText}</p></div>}
         {stage.panels.map(p => <section key={p.id} className={`panel agentpanel ${p.side}`} style={p.size ? { [p.side === 'bottom' ? 'height' : 'width']: p.size } : undefined}><h2>{p.title}</h2><Sealed src={`diorama://scene/${board.id}/p/${p.id}?v=${p.html.length}`} title={p.title} /></section>)}
@@ -312,6 +337,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
     </Words.Provider>
   )
 }
+const NOTHING: ReadonlySet<string> = new Set()
 const EMPTY: Look = { name: '', palette: { surface: '#FFFFFF', ink: '#17324A', muted: '#52687A', onSky: '#17324A', accent: '#C2452D' }, type: { display: 'hanken', body: 'hanken' }, node: 'card', edge: 'curve', traveller: 'none', corner: 14, backdrop: [] }
 function centerOf(node: string): { x: number; y: number } | undefined {
   const r = document.querySelector(`[data-node="${CSS.escape(node)}"] .mark`)?.getBoundingClientRect()

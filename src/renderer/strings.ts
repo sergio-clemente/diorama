@@ -2,6 +2,12 @@ import { createContext, useContext } from 'react'
 import type { NodeState } from '../shared/types'
 
 const en = {
+  lang: 'en',
+  replay: 'Replay', beginning: 'Before it began', backToNow: 'Back to now', watchIt: 'Watch it happen', andMore: (n: number) => `and ${n} more`,
+  sinceTitle: 'Since you last looked', sinceText: (n: number, m: number) => `${n === 1 ? '1 step has' : `${n} steps have`} news from the last ${m < 90 ? `${m} min` : m < 2880 ? `${Math.round(m / 60)} hours` : `${Math.round(m / 1440)} days`}.`,
+  news: { added: 'New step', scene: 'New drawing', result: 'New result', state: '' },
+  doubts: { idle: 'Paused', left: 'Waiting for a check', parts: 'All parts done', answered: 'You answered', stopped: 'Stopped', quiet: 'No news' } as Record<string, string>, quietFor: (m: number) => `No news for ${m} min`,
+  rename: 'Rename', arrange: 'Arrange', arranging: 'Drag a step where you want it, or select it and press the arrow keys.', finish: 'Done', noRoom: 'There is no room there', newJourney: 'New journey', loose: 'Other steps',
   overview: 'Overview', presentation: 'Presentation', timeline: 'Timeline', agents: 'Agents',
   journey: 'Journey', journeys: 'Journeys', nextJourney: 'Next journey', prevJourney: 'Previous journey',
   boards: 'Boards', example: 'Example', live: 'Live', notLive: 'Not live', hold: 'Hold still', holdOn: 'Holding still', mini: 'Mini window', full: 'Full screen', restore: 'Full window',
@@ -17,6 +23,12 @@ const en = {
   states: { planned: 'Planned', working: 'Working', waiting: 'Waiting for you', blocked: 'Blocked', done: 'Done', failed: 'Failed', skipped: 'Skipped' } as Record<NodeState, string>,
 }
 const pt: typeof en = {
+  lang: 'pt',
+  replay: 'Replay', beginning: 'Antes de começar', backToNow: 'Voltar ao agora', watchIt: 'Ver acontecer', andMore: n => `e mais ${n}`,
+  sinceTitle: 'Desde a sua última visita', sinceText: (n, m) => `${n === 1 ? '1 etapa tem' : `${n} etapas têm`} novidades ${m < 90 ? `dos últimos ${m} min` : m < 2880 ? `das últimas ${Math.round(m / 60)} horas` : `dos últimos ${Math.round(m / 1440)} dias`}.`,
+  news: { added: 'Etapa nova', scene: 'Desenho novo', result: 'Resultado novo', state: '' },
+  doubts: { idle: 'Em pausa', left: 'Falta conferir', parts: 'Todas as partes prontas', answered: 'Você respondeu', stopped: 'Parado', quiet: 'Sem notícias' }, quietFor: m => `Sem notícias há ${m} min`,
+  rename: 'Renomear', arrange: 'Organizar', arranging: 'Arraste uma etapa para onde quiser, ou selecione-a e use as setas.', finish: 'Pronto', noRoom: 'Não há espaço ali', newJourney: 'Nova jornada', loose: 'Outras etapas',
   overview: 'Visão geral', presentation: 'Apresentação', timeline: 'Linha do tempo', agents: 'Agentes',
   journey: 'Jornada', journeys: 'Jornadas', nextJourney: 'Próxima jornada', prevJourney: 'Jornada anterior',
   boards: 'Quadros', example: 'Exemplo', live: 'Ao vivo', notLive: 'Inativo', hold: 'Manter quieto', holdOn: 'Quieto', mini: 'Janela pequena', full: 'Tela cheia', restore: 'Janela inteira',

@@ -3,7 +3,9 @@ import { progressOf } from '../../shared/model'
 import type { Board, BoardNode, Feedback, FeedbackKind, Note, ShelfItem } from '../../shared/types'
 import { act } from '../bridge'
 import { useWords } from '../strings'
+import { Title } from './Editable'
 import { Icon, STATE_ICON } from './icons'
+import type { Page } from '../../shared/journeys'
 
 export function Say({ on, kind = 'comment', placeholder, label, onDone, autoFocus }: { on: string; kind?: FeedbackKind; placeholder?: string; label?: string; onDone?: () => void; autoFocus?: boolean }) {
   const [text, setText] = useState('')
@@ -35,7 +37,7 @@ export function NoteCard({ note, board }: { note: Note; board: Board }) {
   )
 }
 
-export function Inspector({ board, node, onClose, onOpen }: { board: Board; node: BoardNode; onClose: () => void; onOpen: () => void }) {
+export function Inspector({ board, node, pages, doubt, onClose, onOpen }: { board: Board; node: BoardNode; pages: Page[]; doubt?: string | undefined; onClose: () => void; onOpen: () => void }) {
   const t = useWords()
   const [form, setForm] = useState<'add' | 'move' | 'change'>()
   useEffect(() => setForm(undefined), [node.id])
@@ -46,7 +48,8 @@ export function Inspector({ board, node, onClose, onOpen }: { board: Board; node
     <aside className="panel inspector" data-scroll style={{ '--track': track?.color ?? 'var(--accent)' } as React.CSSProperties} aria-label={node.title}>
       <button className="iconbutton close" onClick={onClose} aria-label={t.close}><Icon name="cross" /></button>
       <p className="stateline" data-state={node.state}><Icon name={STATE_ICON[node.state]} size={15} />{t.states[node.state]}{node.by ? `, ${node.by}` : ''}</p>
-      <h2>{node.title}</h2>
+      <Title key={node.id} value={node.title} max={90} onSave={board.isExample ? undefined : title => act({ type: 'edit', edit: { do: 'title', node: node.id, title } })} />
+      {doubt && <p className="doubt">{doubt}</p>}
       {node.now && <p className="nowline">{node.now}</p>}
       {node.text && <p>{node.text}</p>}
       {node.items && <ul className="items">{node.items.map((i, k) => <li key={k} data-done={!!i.done}><Icon name={i.done ? 'check' : 'dot'} size={15} />{i.text}</li>)}</ul>}
@@ -54,26 +57,27 @@ export function Inspector({ board, node, onClose, onOpen }: { board: Board; node
         : node.sceneWanted ? <p className="quiet">{t.explaining}</p>
         : !board.isExample && <button className="button" onClick={() => act({ type: 'feedback', kind: 'explain', on: node.id, text: '' })}><Icon name="inside" />{t.explain}</button>}
       {notes.map(n => <NoteCard key={n.id} note={n} board={board} />)}
-      <Said items={board.feedback.filter(f => f.on === node.id && f.kind !== 'explain')} />
+      <Said items={board.feedback.filter(f => f.on === node.id && f.kind !== 'explain' && f.kind !== 'edit')} />
       {!board.isExample && <>
         <Say on={node.id} />
         {form ? <Say key={form} on={node.id} kind={form} autoFocus placeholder={t[form === 'add' ? 'whatAdd' : form === 'move' ? 'whereMove' : 'whatChange']} label={t[form === 'add' ? 'addAfter' : form === 'move' ? 'moveStep' : 'change']} onDone={() => setForm(undefined)} />
           : <div className="acts"><button className="textbutton" onClick={() => setForm('change')}>{t.change}</button><button className="textbutton" onClick={() => setForm('add')}>{t.addAfter}</button>{open && <button className="textbutton" onClick={() => setForm('move')}>{t.moveStep}</button>}{open && <button className="textbutton" onClick={() => act({ type: 'feedback', kind: 'skip', on: node.id, text: '' })}>{t.skip}</button>}</div>}
+        {board.nodes.length > 1 && <label className="pick">{t.journey}<select value={pages.find(p => p.board.nodes.some(n => n.id === node.id))?.id} onChange={e => act({ type: 'edit', edit: { do: 'journey', node: node.id, to: e.target.value } })}>{pages.map((p, i) => <option key={p.id} value={p.id}>{p.title ?? `${t.journey} ${i + 1}`}</option>)}<option value="">{t.newJourney}…</option></select></label>}
       </>}
     </aside>
   )
 }
 
-export function Progress({ board, onSelect }: { board: Board; onSelect: (id: string) => void }) {
+export function Progress({ board, doubts, onSelect }: { board: Board; doubts: ReadonlyMap<string, string>; onSelect: (id: string) => void }) {
   const t = useWords()
   const count = board.nodes.filter(n => n.state !== 'skipped' && n.type !== 'finding'), done = count.filter(n => n.state === 'done').length
-  const now = board.nodes.filter(n => n.state === 'working'), waiting = board.feedback.filter(f => f.state === 'queued')
+  const now = board.nodes.filter(n => n.state === 'working' && !['idle', 'stopped'].includes(doubts.get(`${n.id} why`) ?? '')), waiting = board.feedback.filter(f => f.state === 'queued' && f.kind !== 'edit')
   const paused = [...board.feedback].reverse().find(f => f.kind === 'pause' || f.kind === 'resume')?.kind === 'pause'
   return (
     <section className="panel progress">
       <div className="count"><b>{t.ofDone(done, count.length)}</b>{board.live && !board.isExample && <button className="textbutton" onClick={() => act({ type: 'feedback', kind: paused ? 'resume' : 'pause', text: '' })}><Icon name={paused ? 'play' : 'pause'} size={14} />{paused ? t.resume : t.pause}</button>}</div>
       <div className="meter" role="progressbar" aria-valuenow={Math.round(progressOf(board) * 100)} aria-valuemin={0} aria-valuemax={100}><i style={{ transform: `scaleX(${progressOf(board)})` }} /></div>
-      {now.length ? <ul>{now.slice(0, 4).map(n => <li key={n.id}><button onClick={() => onSelect(n.id)} style={{ '--track': board.tracks.find(x => x.id === n.track)?.color ?? 'var(--accent)' } as React.CSSProperties}><i /><span><b>{n.title}</b>{n.now && <small>{n.now}</small>}</span></button></li>)}</ul> : <p className="quiet">{t.idle}</p>}
+      {now.length ? <ul>{now.slice(0, 4).map(n => <li key={n.id}><button onClick={() => onSelect(n.id)} style={{ '--track': board.tracks.find(x => x.id === n.track)?.color ?? 'var(--accent)' } as React.CSSProperties}><i /><span><b>{n.title}</b>{(doubts.get(n.id) ?? n.now) && <small>{doubts.get(n.id) ?? n.now}</small>}</span></button></li>)}</ul> : <p className="quiet">{t.idle}</p>}
       {waiting.length > 0 && !board.isExample && <div className="waiting">
         <small>{!board.live ? t.notLiveHint : board.busy ? t.waitsPause : t.waitsSend}</small>
         {board.live && !board.busy && <button className="button main" onClick={() => act({ type: 'send-queued' })}>{t.send(waiting.length)}</button>}
