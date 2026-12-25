@@ -112,7 +112,7 @@ export interface BoardNode {
   rejected?: { title: string; why?: string }[]
 }
 
-/** What a step produced. Pictures are copies kept beside the board; a file is only named, and shown in its folder. */
+/** What a step produced. Pictures are copies kept beside the board (`/results/<board>/<name>`); a file is only named, and shown in its folder. */
 export type Result = { id: string; title: string } & (
   | { kind: 'picture'; src: string }
   | { kind: 'compare'; before: string; after: string }
@@ -292,9 +292,12 @@ export type StageCommand =
   /** The person is back: show what changed since. */
   | { do: 'news'; since: number }
   | { do: 'highlight'; nodes: string[] }
-  | { do: 'toast'; text: string; undo?: boolean }
+  | { do: 'toast'; text: string; undo?: boolean; /** Offers to show the file just saved. */ show?: boolean }
 
-export interface Snapshot { board: Board | null; stage: Stage; shelf: ShelfItem[]; strings: 'en' | 'pt' }
+export interface SavedLook { name: string; colors: string[] }
+/** What the person set for all boards. */
+export interface Settings { voice: boolean; sounds: boolean }
+export interface Snapshot { board: Board | null; stage: Stage; shelf: ShelfItem[]; strings: 'en' | 'pt'; looks: SavedLook[]; settings: Settings; /** A page saved for others: only to look at. */ shared?: true }
 
 export type UserAction =
   | { type: 'feedback'; kind: FeedbackKind; on?: string; text: string; ask?: string }
@@ -306,8 +309,16 @@ export type UserAction =
   | { type: 'fullscreen'; on: boolean }
   | { type: 'edit'; edit: Edit }
   | { type: 'undo' }
+  | { type: 'look'; do: 'save' | 'use' | 'drop'; name: string }
+  | { type: 'setting'; set: Partial<Settings> }
+  | { type: 'export'; as: 'png' | 'pdf' | 'html'; journey?: string }
+  /** Shows a result's file, or without one the last thing saved, in its folder. */
+  | { type: 'reveal'; node?: string; result?: string }
   | { type: 'reset-look' }
   | { type: 'language'; to: 'en' | 'pt' }
   | { type: 'active' }
+
+/** Something to draw where nobody sees it, to check it or to take its picture. */
+export interface DrawJob { snapshot: Snapshot; scene?: string; view?: ViewId; journey?: string; /** A stop by its number; -1 is the whole journey with room for a title. */ stop?: number; /** Without the interface. `titled` writes the board's name on it; `plain` leaves the words out. */ bare?: 'titled' | 'plain'; wait?: number }
 
 export interface Issue { level: 'fix' | 'hint'; where: string; text: string }

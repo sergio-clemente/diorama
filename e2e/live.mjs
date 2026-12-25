@@ -1,8 +1,9 @@
 /** The real window, driven the way the plugin drives it: `node e2e/live.mjs [part]`. Without a part, all at once. */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { start } from './drive.mjs'
 import { board, scenes } from '../examples/src/microservices.mjs'
 import * as journal from '../examples/src/journal.mjs'
@@ -189,6 +190,81 @@ const parts = {
     const left = readdirSync(path.join(s.home, 'boards')); assert.equal(left.length, 1, left.join()); assert.match(left[0], /new-board|bakery/)
     // In a narrow window the extra pages fold into one button.
     await key('Escape'); await s.call('window', { asked: true, size: { width: 760, height: 800 } }); await s.wait(500); await s.page.click('.moretab'); await s.wait(100); await s.shot('around-more'); await s.page.click('.menuitem:has-text("Decisions")'); await s.wait(200); assert.equal(await tab(), 'Decisions')
+  },
+  /** What a step produced: pictures, before and after, files. And looks to use again. */
+  async results(s) {
+    const at = n => path.join(s.home, n), key = k => s.page.keyboard.press(k)
+    await s.call('board', { ...small, story: [{ title: 'It works', say: 'Look at this.', node: 'one' }, { title: 'And next', node: 'two' }] }); await s.wait(400)
+    await s.page.screenshot({ path: at('before.png') }); await s.call('board', { look: { palette: { surface: '#FFF6E0' }, backdrop: [{ kind: 'sky', colors: ['#F3C98B', '#F9E8C8'] }, { kind: 'hills', color: '#C98B5E', height: 0.3, seed: 3 }], name: 'Desert noon' } }); await s.wait(400)
+    await s.page.screenshot({ path: at('after.png') }); await s.page.screenshot({ path: at('phone.jpg'), type: 'jpeg', clip: { x: 0, y: 0, width: 300, height: 600 } })
+    let r = await s.call('update', { updates: [{ node: 'one', state: 'done', results: [{ title: 'New colours', before: at('before.png'), after: at('after.png') }, { title: 'On a phone', picture: at('phone.jpg') }, { title: 'The report', file: at('link.json') }, { title: 'The page', file: at('before.png') }] }] })
+    assert.match(r.text, /Noted/, r.text)
+    r = await s.call('update', { updates: [{ node: 'one', results: [{ title: 'Bad', picture: at('link.json') }, { title: 'Far', picture: '\\\\server\\share\\a.png' }, { title: 'Far too', file: '//server/share/a.txt' }, { title: 'Half', before: at('before.png') }] }] })
+    assert.match(r.text, /not a PNG or JPEG/); assert.match(r.text, /not a full path/); assert.match(r.text, /There is no file "\/\/server/); assert.match(r.text, /Give a `picture`/)
+    const dir = path.join(s.home, 'results', readdirSync(path.join(s.home, 'results'))[0]); assert.equal(readdirSync(dir).length, 3, 'three pictures copied')
+    await s.wait(300); await s.page.click('[data-node=one] .nodebutton'); await s.wait(500)
+    assert.equal(await s.page.locator('.shots li').count(), 2); assert.equal(await s.page.locator('.shots img').evaluateAll(all => all.every(i => i.naturalWidth > 0)), true, 'pictures load'); await s.shot('results-card')
+    await s.page.locator('.shots button').first().click(); await s.page.waitForSelector('.compare'); await s.wait(400); await s.shot('results-compare')
+    const box = await s.page.locator('.compare').boundingBox(); await s.page.mouse.click(box.x + box.width * 0.2, box.y + 90); assert.match(await s.page.locator('.compare').getAttribute('style'), /--at: ?(19|2[01])%/)
+    await s.page.locator('.lightbox [aria-label=Close]').focus(); await key('ArrowRight'); await s.wait(200); assert.match(await s.page.innerText('.lightbox figcaption'), /On a phone[^]*2 of 2/); await s.shot('results-phone')
+    await key('Escape'); assert.equal(await s.page.locator('.lightbox').count(), 0); assert.equal(await s.page.locator('.inspector').count(), 1, 'only the picture closes')
+    await s.page.click('.fileline >> nth=-1')
+    await key('2'); await s.wait(400); await s.page.click('.caption .button:has-text("See 2 results")'); await s.page.waitForSelector('.lightbox'); await key('Escape'); await key('1')
+    // Taken away, a picture's copy goes too; it can be sent with the plan as well.
+    await s.call('board', { nodes: [{ id: 'one', results: [{ id: 'new-colours', remove: true }] }] }); assert.equal(readdirSync(dir).length, 1)
+    // The look is kept, and given to another board.
+    await s.page.click('[aria-label="This board"]'); await s.page.click('.menuitem:has-text("Save this look")'); await s.page.fill('.menucard .namefield', 'Desert'); await key('Enter'); await s.wait(300); assert.match(await s.page.innerText('.toast'), /Look saved/)
+    const o = await s.post('/v1/open', { session: 's2', title: 'Second', fresh: true }); assert.deepEqual(o.looks, ['Desert'])
+    r = await s.post('/v1/call', { session: 's2', tool: 'board', input: { ...small, look: { use: 'nothing like it' } } }); assert.match(r.text, /There are: "Desert"/)
+    const sky = () => s.page.locator('.app').evaluate(e => getComputedStyle(e).getPropertyValue('--surface').trim()); assert.equal(await sky(), '#FFFFFF')
+    await s.wait(300); await s.page.click('[aria-label="This board"]'); await s.wait(150); await s.shot('results-menu'); await s.page.click('.menurow .menuitem:has-text("Desert")'); await s.wait(300); assert.equal(await sky(), '#FFF6E0')
+    r = await s.post('/v1/call', { session: 's2', tool: 'update', input: { updates: [] } }); assert.match(r.text, /saved look "Desert"/)
+    await key('Control+z'); await s.wait(300); assert.equal(await sky(), '#FFFFFF', 'taken back')
+    r = await s.post('/v1/call', { session: 's2', tool: 'board', input: { look: { use: 'desert', corner: 3 } } }); await s.wait(300); assert.equal(await sky(), '#FFF6E0'); assert.equal(await s.page.locator('.app').evaluate(e => e.style.getPropertyValue('--corner')), '3px')
+    await s.page.click('[aria-label="This board"]'); await s.page.click('[aria-label="Delete: Desert"]'); await s.wait(200); assert.equal(await s.page.locator('.menurow').count(), 0)
+  },
+  /** The board saved as a picture, as paper and as a page for others. */
+  async share(s) {
+    const pic = path.join(s.home, 'x.png'), saved = async as => { await s.page.click('[aria-label="This board"]'); await s.page.click(`.menuitem:has-text("${as}")`); await s.until(async () => /Saved/.test(await s.page.locator('.toast').innerText().catch(() => '')), `${as} saved`); await s.wait(100) }
+    await s.call('board', { title: 'Shed: "one/two"', goal: 'A shed that stands.', nodes: [...['Ask', 'Draw', 'Build', 'Paint'].map((title, i) => ({ id: title.toLowerCase(), title, text: `We ${title.toLowerCase()}.`, at: { col: i, row: i % 2 }, state: i ? 'planned' : 'done' }))], edges: [['ask', 'draw'], ['draw', 'build'], ['build', 'paint']].map(([from, to]) => ({ from, to })),
+      story: [{ title: 'Why a shed', say: 'The garden needs one.' }, { title: 'Drawn by hand', say: 'Come and look inside.', node: 'draw', scene: 'hand' }, { title: 'Then the paint', node: 'paint' }], notes: [{ on: 'paint', kind: 'tip', text: 'Two thin coats.' }] })
+    await s.call('scene', { node: 'draw', scene: { id: 'hand', kind: 'handmade', title: 'By hand', html: '<h1 id="h">Not yet</h1><script>document.getElementById("h").textContent="Drawn inside"</script>' } })
+    await s.page.screenshot({ path: pic }); await s.call('update', { updates: [{ node: 'ask', now: 'secret-now', results: [{ title: 'A picture', picture: pic }, { title: 'A file', file: pic }] }] })
+    await s.page.click('[data-node=ask] .nodebutton'); await s.page.fill('.inspector textarea', 'secret-comment'); await s.page.keyboard.press('Enter'); await s.wait(200); await s.page.keyboard.press('Escape'); await s.page.keyboard.press('Escape')
+    await s.page.click('[aria-label="This board"]'); await s.wait(150); await s.shot('share-menu'); await s.page.keyboard.press('Escape'); await s.page.mouse.click(600, 560)
+    await saved('Picture of this journey'); const name = 'Shed one two', png = readFileSync(path.join(s.home, `${name}.png`)); assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [2880, 1800]); writeFileSync('e2e/out/share-png.png', png)
+    await s.page.click('.toast .textbutton'); await saved('Presentation, as a PDF'); const pdf = readFileSync(path.join(s.home, `${name}.pdf`)); writeFileSync('e2e/out/share.pdf', pdf)
+    assert.equal(pdf.subarray(0, 5).toString(), '%PDF-'); assert.equal((pdf.toString('latin1').match(/\/Type \/Page\b/g) ?? []).length, 4, 'a title and three stops')
+    await s.page.click('.toast .textbutton'); await saved('Web page to share'); const html = path.join(s.home, `${name}.html`), text = readFileSync(html, 'utf8'); writeFileSync('e2e/out/share.html', text)
+    for (const w of ['secret', 's1"', s.home, 'diorama://', path.basename(s.home)]) assert.ok(!text.split('id="board">')[1].split('</script>')[0].includes(w), `the page does not tell: ${w}`)
+    // Opened by itself, as someone else would: no app, no network.
+    await s.app.evaluate(({ BrowserWindow, session }, url) => { const o = new BrowserWindow({ x: -6000, y: 0, width: 1300, height: 820, webPreferences: { sandbox: true, session: session.fromPartition('elsewhere'), backgroundThrottling: false } }); void o.loadURL(url) }, pathToFileURL(html).toString())
+    const page = await s.until(() => s.app.windows().find(w => w.url().startsWith('file:')), 'the page'), wrong = []; page.on('pageerror', e => wrong.push(String(e))); page.on('console', m => { if (m.type() === 'error') wrong.push(m.text()) }); page.setDefaultTimeout(5000); await page.reload(); await page.waitForSelector('.nodebutton'); await page.waitForTimeout(500)
+    assert.equal(await page.locator('.node').count(), 4); assert.equal(await page.evaluate(() => document.fonts.check('16px "Hanken Grotesk Variable"')), true)
+    await page.screenshot({ path: 'e2e/out/share-page.png' }); await page.click('[data-node=ask] .nodebutton'); await page.waitForTimeout(400); assert.equal(await page.locator('.inspector textarea, .fileline, [aria-label="This board"], [aria-label=Boards]').count(), 0); assert.ok(await page.locator('.shots img').evaluate(i => i.naturalWidth > 0))
+    await page.keyboard.press('Escape'); await page.keyboard.press('2'); await page.keyboard.press('ArrowRight'); await page.waitForSelector('.sealed[data-ready=true]'); await page.waitForTimeout(500); await page.screenshot({ path: 'e2e/out/share-scene.png' })
+    assert.equal(await page.frames().find(f => f !== page.mainFrame()).evaluate(() => document.getElementById('h').textContent), 'Drawn inside'); assert.deepEqual(wrong, [])
+  },
+  /** Read aloud and soft sounds. Nothing is really heard: the voice and the speaker are stand-ins. */
+  async sound(s) {
+    await s.page.evaluate(() => {
+      window.said = []; window.rung = []; window.voicesHere = speechSynthesis.getVoices().map(v => [v.lang, v.localService])
+      const v = lang => ({ lang, localService: true, name: lang }); SpeechSynthesis.prototype.getVoices = () => [{ ...v('en-US'), localService: false, name: 'far away' }, v('en-GB'), v('pt-BR')]
+      window.SpeechSynthesisUtterance = class { constructor(t) { this.text = t } }
+      SpeechSynthesis.prototype.speak = u => { window.said.push([u.lang, u.text]); window.end = u.onend }; SpeechSynthesis.prototype.cancel = () => {}
+      window.AudioContext = class { constructor() { const o = new OfflineAudioContext(1, 88200, 44100); window.rung.push(o); return o } }
+    })
+    await s.call('board', { ...small, nodes: [...small.nodes, { id: 'three', title: 'Third', type: 'milestone' }], story: [{ title: 'What we do', say: 'This is the plan for the shed.' }, { title: 'A pintura', say: 'O que não pode faltar é a tinta da parede.', node: 'two' }, { title: 'End', node: 'three' }] })
+    await s.page.keyboard.press('2'); await s.wait(500); const said = () => s.page.evaluate(() => window.said); assert.deepEqual(await said(), [], 'quiet unless asked')
+    await s.page.click('.strip [aria-label="Read aloud"]'); await s.until(async () => (await said()).length === 1, 'reading'); assert.deepEqual((await said())[0], ['en-GB', 'What we do. This is the plan for the shed.'], 'a voice of this computer')
+    await s.shot('sound-strip'); await s.page.click('.strip [aria-label=Play]'); await s.wait(700); assert.equal((await said()).length, 1, 'waits for the voice')
+    await s.page.evaluate(() => window.end()); await s.until(async () => (await said()).length === 2, 'on to the next'); assert.equal((await said())[1][0], 'pt-BR', 'in its own language')
+    await s.page.keyboard.press('1'); await s.page.click('[aria-label="This board"]'); await s.page.click('.menuitem:has-text("Soft sounds")'); await s.wait(200)
+    const peak = await s.page.evaluate(async () => Math.max(...(await window.rung[0].startRendering()).getChannelData(0).map(Math.abs))); assert.ok(peak > 0.02 && peak < 0.25, `a soft sound: ${peak}`)
+    assert.equal(await s.page.locator('.menuitem[aria-checked=true]').count(), 2); assert.deepEqual(JSON.parse(readFileSync(path.join(s.home, 'settings.json'), 'utf8')), { voice: true, sounds: true }, 'kept for next time')
+    assert.equal((await said()).length, 2)
+    await s.page.evaluate(() => { const far = SpeechSynthesis.prototype.getVoices().slice(0, 1); SpeechSynthesis.prototype.getVoices = () => far })
+    await s.page.keyboard.press('Escape'); await s.page.mouse.click(700, 560); await s.page.keyboard.press('2'); await s.until(async () => /no voice for this language/.test(await s.page.locator('.toast').innerText().catch(() => '')), 'silence is explained'); assert.equal((await said()).length, 2, 'and nothing is sent away')
   },
   async sealed(s) {
     await s.call('board', small)

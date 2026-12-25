@@ -152,8 +152,8 @@ async function reopen($: Engine): Promise<void> {
 }
 
 const NAMES = TOOLS.map(t => `mcp__diorama__${t.name}`).join(',')
-export function promptFor(task: string, root: string): string {
-  const start = `Read ${root}/guide/GUIDE.md, then load the board's tools with ToolSearch: "select:${NAMES}".`
+export function promptFor(task: string, root: string, looks: readonly string[] = []): string {
+  const start = `Read ${root}/guide/GUIDE.md, then load the board's tools with ToolSearch: "select:${NAMES}".${looks.length ? ` I have saved these looks: ${looks.map(l => `"${l}"`).join(', ')}. Use one only if I ask for it or it plainly suits this task.` : ''}`
   return task
     ? `Show this work as a Diorama board, plan first.\n\nThe task: ${task}\n\n${start} The Diorama window is already open and empty. Look at what you need to plan well, then draw the plan and its look, add about three scenes that explain it, open the presentation, and ask me to approve it with \`ask\` (\`kind: "approval"\`). Do not start the work before I approve.`
     : `Turn the work we are doing in this conversation into a Diorama board.\n\n${start} The Diorama window is already open and empty. Draw what is done, what is happening now and what is left, with a look made for this task. Do not stop the work: carry on with it afterwards and keep the board up to date.`
@@ -167,10 +167,11 @@ async function begin($: Engine, task: string): Promise<{ text: string }> {
   }
   const hello = await ask($, opened.link, `/v1/hello?session=${encodeURIComponent(my.session)}`)
   const again = !task && hello?.board === true
-  await ask($, opened.link, '/v1/open', { session: my.session, title: task.slice(0, 90), fresh: !!task })
+  const shown = await ask($, opened.link, '/v1/open', { session: my.session, title: task.slice(0, 90), fresh: !!task })
+  const looks = Array.isArray(shown?.looks) ? shown.looks.filter((l): l is string => typeof l === 'string').slice(0, 12).map(l => l.replace(/["\n\r]/g, ' ').slice(0, 40)) : []
   await join($, opened.link)
   if (again) { await keepButton($); return { text: 'The board is open.' } }
-  const text = promptFor(task, $.plugin.root)
+  const text = promptFor(task, $.plugin.root, looks)
   try {
     await $.prompt.submit({ text, asUser: true, consent: task ? `Typed /diorama ${task}`.slice(0, 4000) : 'Typed /diorama' })
   } catch {

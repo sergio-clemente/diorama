@@ -46,7 +46,7 @@ export function openWindow(onKey: (what: 'reset' | 'mini' | 'fullscreen') => voi
   const width = Math.min(1440, Math.round(area.width * 0.86)), height = Math.min(920, Math.round(area.height * 0.88))
   win = new BrowserWindow({
     ...(seen ? saved : { width, height }), minWidth: 360, minHeight: 240, show: false, title: 'Diorama', icon: ICON, backgroundColor: '#26315F',
-    titleBarStyle: 'hidden', titleBarOverlay: { color: '#00000000', symbolColor: '#FFFFFF', height: BAR }, webPreferences: prefs(process.env.DIORAMA_HIDDEN === '1' ? { backgroundThrottling: false } : {}),
+    titleBarStyle: 'hidden', titleBarOverlay: { color: '#00000000', symbolColor: '#FFFFFF', height: BAR }, webPreferences: prefs({ autoplayPolicy: 'no-user-gesture-required', ...(process.env.DIORAMA_HIDDEN === '1' ? { backgroundThrottling: false } : {}) }),
   })
   win.setMenu(null)
   describe(win)

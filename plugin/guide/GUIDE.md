@@ -37,6 +37,7 @@ Each journey has a page of its own, with its own map and presentation, and the u
 - `at: { col, row }` sets places by hand. Left out, the board places nodes by their edges. Place them yourself when the shape says something, such as two strands that meet in a milestone. See "Room for every step".
 - `picture` is your own small drawing for the step (see `look.md`). It is worth it when the subject has things to draw.
 - **A `decision` says what it was chosen over**: `rejected: [{ title: "Wood oven", why: "Two hours to heat." }]`, with the reason for the choice in `text` and in a `why` note. The Decisions page gathers these and the user's own answers, so make a real choice a node of its own.
+- **Show what a step produced** with `results`, in `update` when the step is done: `results: [{ title: "The new menu", before: "C:/…/old.png", after: "C:/…/new.png" }, { title: "On a phone", picture: "C:/…/phone.png" }, { title: "The report", file: "C:/…/report.pdf" }]`. Full paths on this computer; pictures are PNG or JPEG. The board keeps its own copy of a picture, so send a new one when it changes; a file is only named and shown in its folder. A picture that proves the step says more than a sentence. The same title replaces the old one; `{ id, remove: true }` takes one away.
 - `edges` mean "leads to". `track` colours a strand of work; two to five tracks.
 
 ## Room for every step

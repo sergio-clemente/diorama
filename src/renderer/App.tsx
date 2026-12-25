@@ -3,9 +3,9 @@ import { inkOn, luminance } from '../shared/color'
 import { choicesOf } from '../shared/decisions'
 import { doubtsOf } from '../shared/doubts'
 import { beatsOf, boardAt, newsSince } from '../shared/history'
-import { pagesOf, stateOf, walk } from '../shared/journeys'
+import { notesAt, pagesOf, stateOf, storyOf } from '../shared/journeys'
 import { progressOf } from '../shared/model'
-import { FONTS, STATES, type Board, type Look, type Snapshot, type StageCommand, type Stop, type ViewId } from '../shared/types'
+import { FONTS, STATES, type Board, type DrawJob, type Look, type Snapshot, type StageCommand, type ViewId } from '../shared/types'
 import { act, api, isCheck } from './bridge'
 import { Camera, type Inset } from './camera'
 import { Backdrop } from './looks/Backdrop'
@@ -14,11 +14,15 @@ import { SceneStage, type Opened } from './scenes/SceneStage'
 import { STRINGS, Words } from './strings'
 import { Asks } from './ui/Asks'
 import { Icon, STATE_ICON } from './ui/icons'
+import { BoardMenu } from './ui/BoardMenu'
 import { Journeys } from './ui/Journeys'
+import { Lightbox, picturesOf } from './ui/Results'
 import { Find, Menu } from './ui/Menu'
 import { Atlas, Decisions } from './views/Atlas'
 import { Newsletter, Replay, type Replaying } from './ui/Replay'
 import { Inspector, Margin, Progress, Shelf, Strip, type StripItem } from './ui/Panels'
+import { useSounds } from './ui/sounds'
+import { useVoice } from './ui/voice'
 import { AgentsView, TimelineView, useNow } from './views/Lists'
 import { MiniMap, World, boxOf, placesOf } from './views/World'
 
@@ -31,14 +35,7 @@ export function varsOf(look: Look): React.CSSProperties {
     ...Object.fromEntries(STATES.map(s => [`--state-${s}`, p.states?.[s] ?? STATE_COLORS[s]])),
   } as React.CSSProperties
 }
-/** The agent's talk. A journey the agent hardly wrote about is told step by step, with what there is of it. */
-function storyOf(b: Board, many: boolean): Stop[] {
-  if (b.story.length >= (many ? Math.min(3, b.nodes.length) : 1)) return b.story
-  const at = placesOf(b), from = (x: string, y: string) => at.get(x)!.x - at.get(y)!.x || at.get(x)!.y - at.get(y)!.y
-  return walk(b, from).map(n => ({ id: n.id, title: n.title, node: n.id, ...(n.text ? { say: n.text } : {}), ...b.story.find(s => s.node === n.id), chapter: b.tracks.find(t => t.id === n.track)?.title }))
-}
-
-export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?: string | undefined; view?: ViewId | undefined; journey?: string | undefined }; onProblem?: (t: string) => void }) {
+export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<DrawJob, 'snapshot'>; onProblem?: (t: string) => void }) {
   const { board: whole, stage } = snap, t = STRINGS[snap.strings]
   const cam = useMemo(() => new Camera(), [whole?.id])
   // One journey is on the page at a time. It is the one the reader chose, or else the one that needs them.
@@ -58,8 +55,10 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
   const [highlight, setHighlight] = useState<string[]>([])
   const [playing, setPlaying] = useState(false), [follow, setFollow] = useState(false)
   const [shelf, setShelf] = useState(false), [finding, setFinding] = useState(false), [key, setKey] = useState(false), [idle, setIdle] = useState(false)
-  const [toast, setToast] = useState<{ text: string; undo?: boolean | undefined; n: number }>()
+  const [toast, setToast] = useState<{ text: string; undo?: boolean | undefined; show?: boolean | undefined; n: number }>()
   const [size, setSize] = useState({ w: innerWidth, h: innerHeight })
+  /** The pictures of a step, opened large. */
+  const [viewing, setViewing] = useState<{ node: string; i: number }>()
   const boardRef = useRef(board)
   /** Where the reader is, known at once: two quick presses are two steps. */
   const here = useRef({ stop: 0, index: 0 })
@@ -85,8 +84,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
   const freeScene = !!scene && !(presenting && byStop && stack.length === 1)
   const step = steps[index]
   const caption = freeScene ? { title: step?.title ?? scene.title, say: step?.text ?? scene.text } : presenting ? { title: current?.title, say: current?.say } : null
-  const notes = !board ? [] : scene ? board.notes.filter(n => n.on.startsWith(`${scene.id}:`) && (!steps.length || step?.focus?.includes(n.on.slice(scene.id.length + 1)) || picked === n.on.slice(scene.id.length + 1))).slice(0, 3)
-    : presenting && current?.node ? board.notes.filter(n => n.on === current.node).slice(-3) : []
+  const notes = board && (scene || presenting) ? notesAt(board, scene ? { scene: scene.id, step: index, picked } : { node: current?.node }) : []
   const hasPages = many && !freeScene && !['agents', 'atlas', 'decisions'].includes(view), bar = hasPages ? 46 : 0
   const hasStrip = presenting || !!replay || (freeScene && steps.length > 1)
   const inset: Inset = {
@@ -128,7 +126,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
   insetRef.current = inset
 
   // A board that opens, or whose plan grows before anyone touched the camera, is shown whole.
-  useEffect(() => { setStack(only?.scene ? [{ scene: only.scene }] : []); setSelected(undefined); setStop(0); setIndex(0); setReplay(undefined); setArranging(false); setSince(undefined); stops.current.clear(); requestAnimationFrame(() => fit(true)) }, [whole?.id])
+  useEffect(() => { setStack(only?.scene ? [{ scene: only.scene }] : []); setSelected(undefined); setStop(0); setIndex(0); setReplay(undefined); setArranging(false); setSince(undefined); setViewing(undefined); stops.current.clear(); if (only?.stop === undefined) requestAnimationFrame(() => fit(true)) }, [whole?.id])
   useEffect(() => { if (!cam.touched && !presenting) fit(!board?.nodes.length || isCheck) }, [board?.nodes.length, size.w, size.h, room.left, room.right, room.bottom])
   useEffect(() => { const f = () => setSize({ w: innerWidth, h: innerHeight }); addEventListener('resize', f); return () => removeEventListener('resize', f) }, [])
 
@@ -155,7 +153,10 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
     setView(v); setPlaying(false); setStack([]); setByStop(false); setPicked(undefined); setSelected(undefined); setHighlight([])
     if (v === 'overview') fit()
   }, [fit])
-  useEffect(() => { if (presenting) goStop(only ? 0 : stop) }, [presenting])
+  useEffect(() => {
+    if (only?.stop === -1) { setStack([]); cam.set(cam.frame(boxOf([...placesOf(boardRef.current!).values()]), { left: 440, right: 50, top: 72, bottom: 60 })) }
+    else if (presenting) goStop(only ? only.stop ?? 0 : stop)
+  }, [presenting])
 
   const open = useCallback((o: Opened, deeper = false) => { setStack(old => (deeper ? [...old, o] : [o])); setIndex(0); setPicked(undefined); setByStop(false) }, [])
   const back = useCallback(() => { setStack(old => old.slice(0, -1)); setIndex(0); setPicked(undefined) }, [])
@@ -206,7 +207,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
     }
     if (c.do === 'news') setSince(old => old ?? c.since)
     if (c.do === 'highlight') turn(c.nodes.some(n => homeOf(n) === page?.id) ? page?.id : homeOf(c.nodes[0]), () => setHighlight(c.nodes))
-    if (c.do === 'toast') setToast({ text: c.text, undo: c.undo, n: Date.now() })
+    if (c.do === 'toast') setToast({ text: c.text, undo: c.undo, show: c.show, n: Date.now() })
     if (c.do === 'go') {
       const there = c.node ?? whole?.nodes.find(n => n.scene === c.scene && c.scene)?.id
       if (c.scene && board?.scenes[c.scene]) turn(homeOf(there), () => { open({ scene: c.scene!, from: c.node ? centerOf(c.node) : undefined }); setIndex(c.step ?? 0) })
@@ -216,17 +217,23 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
     }
   }
   useEffect(() => { if (!isCheck) api.onCommand(c => obey.current(c)) }, [])
-  useEffect(() => { if (!toast) return; const i = setTimeout(() => setToast(undefined), toast.undo ? 7000 : 4200); return () => clearTimeout(i) }, [toast])
+  useEffect(() => { if (!toast) return; const i = setTimeout(() => setToast(undefined), toast.undo || toast.show ? 7000 : 4200); return () => clearTimeout(i) }, [toast])
 
-  // Playing moves on by itself, at reading speed.
+  useSounds(whole, snap.settings.sounds && !only)
+  const spoken = caption?.title && hasStrip ? `${caption.title}. ${caption.say ?? ''}` : undefined
+  const { read, mute } = useVoice(spoken, snap.settings.voice && !only, snap.strings), aloud = snap.settings.voice && !mute && !!spoken
+  // Silence is explained, once.
+  const toldMute = useRef(false)
+  useEffect(() => { if (!snap.settings.voice) toldMute.current = false; else if (mute && spoken && !toldMute.current) { toldMute.current = true; setToast({ text: t.noVoice, n: Date.now() }) } }, [snap.settings.voice, mute, !spoken])
+  // Playing moves on by itself, at reading speed, or when the voice has finished.
   useEffect(() => {
-    if (!playing) return
+    if (!playing || (aloud && read !== spoken)) return
     const last = freeScene ? index >= steps.length - 1 : stop >= story.length - 1
     if (last) { const i = setTimeout(() => setPlaying(false), 4000); return () => clearTimeout(i) }
     const words = `${caption?.title ?? ''} ${caption?.say ?? ''} ${notes.map(n => n.text).join(' ')}`.split(/\s+/).length
-    const i = setTimeout(() => move(1), Math.max(4200, 1600 + words * 290))
+    const i = setTimeout(() => move(1), aloud ? 1100 : Math.max(4200, 1600 + words * 290))
     return () => clearTimeout(i)
-  }, [playing, index, stop, freeScene])
+  }, [playing, index, stop, freeScene, aloud, read === spoken])
   // Following goes where the work is.
   const isLive = (n: Board['nodes'][number]) => n.state === 'waiting' || n.state === 'working'
   const liveNode = (board?.nodes.find(isLive) ?? whole?.nodes.find(isLive))?.id
@@ -241,6 +248,12 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
   useEffect(() => { if (view === 'atlas' && !many) change('overview') }, [view, many])
   const press = useRef((_: KeyboardEvent) => {})
   press.current = e => {
+    if (viewing) {
+      const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0, count = picturesOf(whole?.nodes.find(n => n.id === viewing.node)).length
+      if (e.key === 'Escape') setViewing(undefined)
+      else if (d && !(e.target as HTMLElement).matches?.('input')) setViewing({ ...viewing, i: Math.max(0, Math.min(count - 1, viewing.i + d)) })
+      return
+    }
     const typing = (e.composedPath()[0] as HTMLElement).matches?.('input:not([type=range]), textarea, select')
     if (e.key === 'Escape') { if (typing) (document.activeElement as HTMLElement)?.blur(); else if (shelf) setShelf(false); else if (stack.length && freeScene) back(); else if (replay) setReplay(undefined); else if (arranging) setArranging(false); else if (selected) setSelected(undefined); else if (presenting) change('overview'); return }
     if ((e.ctrlKey || e.metaKey) && e.key === 'f') { e.preventDefault(); setFinding(true); return }
@@ -290,6 +303,14 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
     </div></Words.Provider>
   }
 
+  // For a picture: the map or the scene, with nothing of the interface.
+  if (only?.bare) return <Words.Provider value={t}><div className="app bare" style={varsOf(look)} data-view={view} data-inside={!!scene} data-caption={only.bare === 'plain'} data-look={look.node} data-face={look.type.display}>
+    <Backdrop layers={look.backdrop} cam={cam} progress={progress} />
+    <World board={board} cam={cam} highlight={only.stop !== undefined && only.stop >= 0 && current?.node && !scene ? [current.node, ...(current.frame ?? [])] : []} fade={!!scene} onSelect={() => undefined} onOpen={() => undefined} />
+    {top && scene && <SceneStage board={board} opened={top} index={index} inset={inset} picked={undefined} onPick={() => undefined} onOpen={() => undefined} />}
+    {only.bare === 'titled' && <header className="name"><h1>{whole.title}</h1>{many && page?.title && <p>{page.title}</p>}</header>}
+  </div></Words.Provider>
+
   return (
     <Words.Provider value={t}>
       <div className={`app ${full && presenting && idle ? 'idle' : ''} ${narrow ? 'narrow' : ''}`} style={varsOf(look)} data-view={view} data-pages={hasPages} data-arranging={arranging} data-inside={!!scene} data-caption={!!caption?.title} data-look={look.node} data-face={look.type.display}>
@@ -302,15 +323,16 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
         {top && scene && <SceneStage key={`${stack.length}-${top.scene}`} board={board} opened={top} index={index} inset={inset} picked={picked} onPick={id => setPicked(id === picked ? undefined : id)} onOpen={o => open(o, true)} {...(onProblem ? { onProblem } : {})} />}
 
         <header className="titlebar">
-          <button className="skybutton" onClick={() => setShelf(true)} aria-label={t.boards} title={t.boards}><Icon name="shelf" /></button>
+          {!snap.shared && <button className="skybutton" onClick={() => setShelf(true)} aria-label={t.boards} title={t.boards}><Icon name="shelf" /></button>}
           <b className="boardname">{board.title}</b>
           <div className="views" role="tablist">{tabs.map(v => <button key={v} role="tab" aria-selected={v === view} onClick={() => change(v)}>{t[v as 'overview']}</button>)}
             {folded.length > 0 && <Menu label={t.moreViews} text={folded.includes(view) ? t[view as 'overview'] : t.moreViews} pressed={folded.includes(view)}>{close => folded.map(v => <button key={v} className="menuitem" aria-current={v === view || undefined} onClick={() => { close(); change(v) }}>{t[v as 'overview']}</button>)}</Menu>}</div>
           <span className="tools">
             <button className="skybutton" onClick={() => setFinding(true)} title={`${t.find} (Ctrl+F)`} aria-label={t.find}><Icon name="find" /></button>
-            <button className="skybutton" aria-pressed={stage.hold} onClick={() => act({ type: 'hold', on: !stage.hold })} title={stage.hold ? t.holdOn : t.hold} aria-label={t.hold}><Icon name="still" /></button>
-            <button className="skybutton" onClick={() => act({ type: 'mini', on: true })} title={t.mini} aria-label={t.mini}><Icon name="mini" /></button>
+            {!snap.shared && <><button className="skybutton" aria-pressed={stage.hold} onClick={() => act({ type: 'hold', on: !stage.hold })} title={stage.hold ? t.holdOn : t.hold} aria-label={t.hold}><Icon name="still" /></button>
+            <button className="skybutton" onClick={() => act({ type: 'mini', on: true })} title={t.mini} aria-label={t.mini}><Icon name="mini" /></button></>}
             <button className="skybutton" onClick={() => act({ type: 'fullscreen', on: !full })} title={t.full} aria-label={t.full}><Icon name="full" /></button>
+            {!snap.shared && <BoardMenu snap={snap} board={whole} journey={page?.id} />}
           </span>
         </header>
         {hasPages && <Journeys pages={pages} at={at} narrow={narrow} fresh={replay ? NOTHING : fresh} onGo={id => turn(id)} />}
@@ -321,12 +343,13 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
         {caption?.title && <section className="caption" key={`${top?.scene ?? ''}-${freeScene ? index : stop}`}><h1>{caption.title}</h1>{caption.say && <p>{caption.say}</p>}
           {pickedPart?.text && <p className="partnote"><b>{pickedPart.title}. </b>{pickedPart.text}</p>}
           {presenting && !scene && current?.node && board.nodes.find(n => n.id === current.node)?.scene && board.scenes[board.nodes.find(n => n.id === current.node)!.scene!] && <button className="button" onClick={() => open({ scene: board.nodes.find(n => n.id === current.node)!.scene!, from: centerOf(current.node!) })}><Icon name="inside" />{t.openScene}</button>}
+          {presenting && !freeScene && picturesOf(board.nodes.find(n => n.id === current?.node)).length > 0 && <button className="button" onClick={() => setViewing({ node: current!.node!, i: 0 })}><Icon name="picture" />{t.seeResults(picturesOf(board.nodes.find(n => n.id === current!.node)).length)}</button>}
           {presenting && !freeScene && stop >= story.length - 1 && pages[at + 1] && <button className="button" onClick={() => turn(pages[at + 1]!.id)}>{t.nextJourney}: {pages[at + 1]!.title ?? `${t.journey} ${at + 2}`}<Icon name="right" /></button>}
         </section>}
         {notes.length > 0 && !narrow && <Margin notes={notes} board={board} />}
         {replay && <Replay board={board} shown={shown} beats={beats} at={replay} onChange={setReplay} onClose={() => setReplay(undefined)} />}
         {arranging && <div className="panel arranging"><span>{t.arranging}</span><button className="button main" onClick={() => setArranging(false)}>{t.finish}</button></div>}
-        {hasStrip && !replay && <Strip items={stripItems} at={freeScene ? index : stop} playing={playing} onPlay={() => setPlaying(!playing)} onGo={i => { setPlaying(false); setFollow(false); if (freeScene) goStep(i); else goStop(i) }} extra={presenting && !freeScene && board.live ? <button className="iconbutton" aria-pressed={follow} onClick={() => setFollow(!follow)} title={follow ? t.following : t.follow} aria-label={t.follow}><Icon name="follow" /></button> : undefined} />}
+        {hasStrip && !replay && <Strip items={stripItems} at={freeScene ? index : stop} playing={playing} onPlay={() => setPlaying(!playing)} onGo={i => { setPlaying(false); setFollow(false); if (freeScene) goStep(i); else goStop(i) }} extra={<><button className="iconbutton" aria-pressed={snap.settings.voice} onClick={() => act({ type: 'setting', set: { voice: !snap.settings.voice } })} title={snap.settings.voice && mute ? t.noVoice : t.voice} aria-label={t.voice}><Icon name="voice" /></button>{presenting && !freeScene && board.live && <button className="iconbutton" aria-pressed={follow} onClick={() => setFollow(!follow)} title={follow ? t.following : t.follow} aria-label={t.follow}><Icon name="follow" /></button>}</>} />}
 
         {view === 'overview' && !scene && !replay && board.nodes.length > 0 && <>
           {since !== undefined && newsSince(whole, since).length ? <Newsletter board={whole} pages={pages} since={since} onSelect={select} onReplay={() => { const first = newsSince(whole, since)[0]!.node.id, home = fresh.size && board.nodes.some(n => fresh.has(n.id)) ? page?.id : homeOf(first); turn(home, () => startReplay(since)) }} onClose={() => setSince(undefined)} />
@@ -336,13 +359,14 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
             {!stage.hidden.includes('minimap') && !narrow && !node && <div className="panel map"><MiniMap board={board} cam={cam} /></div>}
             {!node && <div className="row">{!stage.hidden.includes('legend') && <button className="button" title={t.key} aria-pressed={key} onClick={() => setKey(!key)}><Icon name="key" />{t.key}</button>}{beats.length > 1 && <button className="button" title={t.replay} onClick={() => startReplay(0)}><Icon name="replay" />{t.replay}</button>}{!board.isExample && <button className="button" title={t.arrange} aria-pressed={arranging} onClick={() => setArranging(!arranging)}><Icon name="move" />{t.arrange}</button>}<button className="button" title={t.fit} onClick={() => fit()}><Icon name="fit" />{t.fit}</button></div>}
           </div>
-          {node && <Inspector board={board} pages={pages} doubt={doubts.get(node.id)} node={node} onClose={() => setSelected(undefined)} onOpen={() => open({ scene: node.scene!, from: centerOf(node.id) })} />}
+          {node && <Inspector board={board} pages={pages} doubt={doubts.get(node.id)} node={node} onView={i => setViewing({ node: node.id, i })} onClose={() => setSelected(undefined)} onOpen={() => open({ scene: node.scene!, from: centerOf(node.id) })} />}
         </>}
         {!board.nodes.length && <div className="hello"><h1>{t.emptyTitle}</h1><p>{t.emptyText}</p></div>}
         {stage.panels.map(p => <section key={p.id} className={`panel agentpanel ${p.side}`} style={p.size ? { [p.side === 'bottom' ? 'height' : 'width']: p.size } : undefined}><h2>{p.title}</h2><Sealed src={`diorama://scene/${board.id}/p/${p.id}?v=${p.html.length}`} title={p.title} /></section>)}
+        {viewing && whole.nodes.some(n => n.id === viewing.node) && <Lightbox node={whole.nodes.find(n => n.id === viewing.node)!} at={viewing.i} onGo={i => setViewing({ ...viewing, i })} onClose={() => setViewing(undefined)} />}
         {finding && <Find board={whole} pages={pages} onSelect={select} onClose={() => setFinding(false)} />}
         {shelf && <Shelf items={snap.shelf} current={board.id} onClose={() => setShelf(false)} />}
-        {toast && <div className="toast panel" key={toast.n} role="status"><span>{toast.text}</span>{toast.undo && <button className="textbutton" onClick={() => { act({ type: 'undo' }); setToast(undefined) }}>{t.undo}</button>}</div>}
+        {toast && <div className="toast panel" key={toast.n} role="status"><span>{toast.text}</span>{toast.show && <button className="textbutton" onClick={() => { act({ type: 'reveal' }); setToast(undefined) }}>{t.inFolder}</button>}{toast.undo && <button className="textbutton" onClick={() => { act({ type: 'undo' }); setToast(undefined) }}>{t.undo}</button>}</div>}
         {!only && <Asks board={whole} />}
         {stage.css && <style>{stage.css}</style>}
       </div>

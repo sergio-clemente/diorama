@@ -158,7 +158,7 @@ export function World({ board, cam, from = 0, selected, highlight, fresh = NOBOD
                 {n.picture ? <Picture node={n} svg={n.picture} still={doubts.has(n.id)} /> : <Mark node={n} still={doubts.has(n.id)} />}
                 <span className="plate">
                   <b data-fit>{n.title}</b>
-                  <small>{doubts.get(n.id) ?? <>{t.states[n.state]}{n.by && n.state === 'working' ? `, ${n.by}` : ''}</>}</small>
+                  <small>{doubts.get(n.id) ?? <>{t.states[n.state]}{n.by && n.state === 'working' ? `, ${n.by}` : ''}</>}{!!n.results?.length && <span className="hasresults" title={t.results}><Icon name="picture" size={12} />{n.results.length}</span>}</small>
                 </span>
               </button>
               {n.scene && board.scenes[n.scene] && <button className="peek" tabIndex={fade ? -1 : 0} title={t.openScene} aria-label={`${t.openScene}: ${n.title}`} onClick={() => { const r = host.current!.querySelector(`[data-node="${n.id}"] .mark`)!.getBoundingClientRect(); onOpen(n.id, { x: r.x + r.width / 2, y: r.y + r.height / 2 }) }}><Icon name="inside" size={15} /></button>}

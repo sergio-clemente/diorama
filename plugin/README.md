@@ -10,6 +10,9 @@ A living picture of what Claude is planning and doing. Type `/diorama` and a win
 - **Since you last looked.** When you come back, the board shows which steps changed and can play back how it happened. **Replay** goes through the whole work.
 - **It stays honest.** A step that says "Working" while nobody works on it is marked, and Claude is reminded to say how it stands.
 - **Change it yourself.** Rename steps and journeys, press **Arrange** to drag steps, or send a step to another journey. Claude is told, and leaves it as you set it. `Ctrl+Z` takes it back.
+- **See what came out.** A step can carry its results: screenshots, before and after with a slider, and files.
+- **Listen.** Press the speaker in the presentation to have it read aloud, or turn on soft sounds for finished steps. Both are off until you want them.
+- **Keep it and share it.** The menu at the top right saves the board as a picture, a PDF of the presentation, or one web page that opens anywhere. It also keeps a look you like, for other boards.
 - **You can answer back.** Comment on a step, answer a question, approve the plan, ask for an explanation, pause.
 
 ## Use
@@ -35,7 +38,7 @@ You can ask Claude to change the window too: "put it on my second screen", "make
 
 ## What it does with your work
 
-Everything stays on this computer. Boards are saved in `.diorama` in your home folder. The window listens only on this computer, with a secret that changes at every start, and cannot load anything from the internet. Drawings that Claude writes by hand run sealed: no files, no network. Live events carry the kind of work and a file's name, never its content.
+Everything stays on this computer. Boards are saved in `.diorama` in your home folder. The window listens only on this computer, with a secret that changes at every start, and cannot load anything from the internet. Drawings that Claude writes by hand run sealed: no files, no network. Pictures shown as results are copied into the same folder, and go when their step no longer shows them or you delete the board. Reading aloud uses only the voices on this computer; if it has none for a board's language, your system settings can add one. A web page you save holds the plan, scenes, notes, pictures and answered questions, but not your comments, the session, the agents or where files are; look it over before you share it. Live events carry the kind of work and a file's name, never its content.
 
 On Windows, Diorama adds itself to the Start menu, because Windows takes the name and icon of its notifications from there. To remove everything it keeps, delete the `.diorama` folder and that entry.
 

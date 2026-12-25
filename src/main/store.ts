@@ -60,6 +60,8 @@ export async function dropBoard(id: string, bin: (file: string) => Promise<void>
   flushBoards()
   const file = path.join(BOARDS, `${id}.json`)
   if (existsSync(file)) await bin(file)
+  const pictures = path.join(HOME, 'results', id)
+  if (existsSync(pictures)) await bin(pictures)
   boards.delete(id); dirty.delete(id)
 }
 export function shelf(): ShelfItem[] {

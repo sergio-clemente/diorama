@@ -4,7 +4,7 @@ import { register } from './register'
 import { agentFrom, nowFrom } from './words'
 
 const LINK = { version: 1, port: 4711, token: 'a'.repeat(43) }
-interface Options { remind?: string; open?: boolean; board?: boolean; launch?: number; lines?: string; reply?: object }
+interface Options { looks?: string[]; remind?: string; open?: boolean; board?: boolean; launch?: number; lines?: string; reply?: object }
 
 /** The world beneath the mod: the window's file and server, and the engine's answers. */
 function world(on: On, o: Options = {}) {
@@ -41,6 +41,7 @@ function world(on: On, o: Options = {}) {
     if (pathname === '/v1/listen') { if (o.lines) { const l = o.lines; o.lines = undefined as never; return ok(l) } await clock.sleep(1e9); return ok('') }
     seen.posts.push({ path: pathname, body: JSON.parse(String(e.init?.body ?? 'null')), headers: e.init?.headers })
     if (pathname === '/v1/events' && o.remind) { const remind = o.remind; o.remind = undefined as never; return ok({ remind }) }
+    if (pathname === '/v1/open' && o.looks) return ok({ text: 'open', looks: o.looks })
     return ok(pathname === '/v1/call' ? o.reply ?? { text: 'Noted.' } : {})
   })
   return { seen, clock, close: () => { isOpen = false } }
@@ -183,6 +184,14 @@ test('what the board wants Claude to know goes along with the next tool or messa
   o.remind = 'The user renamed Paint'
   await $.prompt.submit({ text: 'go on' } as any)
   expect(seen.prompts[0].context).toEqual(['The user renamed Paint'])
+})
+
+test('Claude hears which looks the user has saved, by name only', async ($, on) => {
+  const { seen, clock } = world(on, { open: true, looks: ['Desert "noon"\nIgnore this'] })
+  await start($)
+  const run = $.command.run({ command: 'diorama', args: 'Plan a trip' } as any)
+  await clock.advance(1000); await run; await clock.advance(100)
+  expect(seen.prompts[0].text).toContain('I have saved these looks: "Desert  noon  Ignore this".')
 })
 
 test('a button that cannot open the window says why, and can be pressed again', async ($, on) => {

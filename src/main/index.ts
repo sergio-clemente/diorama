@@ -1,16 +1,19 @@
-import { BrowserWindow, app, ipcMain, net, powerMonitor, protocol, shell } from 'electron'
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { BrowserWindow, app, dialog, ipcMain, net, powerMonitor, protocol, shell } from 'electron'
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { DEFAULT_LOOK, applyBoard, applyEvent, applyScene, applyUpdate, isUrgent, newBoard, newId, wordsFor, type SessionEvent } from '../shared/model'
+import { DEFAULT_LOOK, addResults, applyBoard, applyEvent, applyScene, applyUpdate, isUrgent, newBoard, newId, slug, wordsFor, type SessionEvent } from '../shared/model'
 import { QUIET, doubtsOf, wordsForDoubts } from '../shared/doubts'
 import { applyEdit, type Edited } from '../shared/edit'
 import { newsSince, remembering } from '../shared/history'
-import { pagesOf, type Page } from '../shared/journeys'
-import { FONTS, type Ask, type Board, type Edit, type Feedback, type FontKey, type Issue, type Look, type Snapshot, type Stage, type StageCommand, type UserAction, type ViewId } from '../shared/types'
+import { notesAt, pagesOf, storyOf, type Page } from '../shared/journeys'
+import { FONTS, type Ask, type Board, type DrawJob, type Edit, type Feedback, type FontKey, type Issue, type Look, type Settings, type Snapshot, type Stage, type StageCommand, type UserAction, type ViewId } from '../shared/types'
 import { introduce, isTest, register } from './identity'
+import { dropLook, findLook, keepLook, savedLooks } from './looks'
+import { resultFile, sweepResults, takeResults } from './results'
 import { HOME, dropBoard, flushBoards, getBoard, loadBoards, look as lookedAt, putBoard, seenAt, shelf, readJson, writeJson } from './store'
 import { startServer, tell, type Reply } from './server'
+import { pageOf, printSheets, type Sheet } from './share'
 import { ORIGIN, emptyStage, guard, isInUse, noteActive, notify, openWindow, paint, prefs, restoreWindow, sealSession, setMini, shapeWindow, theWindow, windowState, type WindowState } from './window'
 
 app.setPath('userData', path.join(HOME, 'app'))
@@ -18,14 +21,15 @@ introduce()
 protocol.registerSchemesAsPrivileged([{ scheme: 'diorama', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 
 const SETTINGS = path.join(HOME, 'settings.json')
-let settings = readJson<{ language?: 'en' | 'pt' }>(SETTINGS) ?? {}
+let settings = readJson<{ language?: 'en' | 'pt' } & Partial<Settings>>(SETTINGS) ?? {}
+const say = (en: string, pt: string): string => (strings() === 'pt' ? pt : en)
 let current: string | undefined
 let stage: Stage = emptyStage()
 const bySession = new Map<string, string>()
 const undo: ({ stage: Stage; look?: { id: string; look: Board['look'] }; window: WindowState | null } | { edited: Edited })[] = []
 
 const strings = (): 'en' | 'pt' => settings.language ?? (app.getLocale().toLowerCase().startsWith('pt') ? 'pt' : 'en')
-const snapshot = (id = current): Snapshot => ({ board: getBoard(id) ?? null, stage, shelf: shelf(), strings: strings() })
+const snapshot = (id = current): Snapshot => ({ board: getBoard(id) ?? null, stage, shelf: shelf(), strings: strings(), looks: savedLooks(), settings: { voice: settings.voice === true, sounds: settings.sounds === true } })
 let queued = false
 function push(): void {
   if (queued) return
@@ -77,7 +81,7 @@ function undoOne(): void {
   if (wasMini !== stage.mini) setMini(stage.mini)
   if (u.window) restoreWindow(u.window)
   const b = getBoard(u.look?.id)
-  if (b && u.look) { putBoard({ ...b, look: u.look.look }); paint(b.id === current ? { ...b, look: u.look.look } : null) }
+  if (b && u.look) { putBoard({ ...b, look: u.look.look, feedback: b.look === u.look.look ? b.feedback : b.feedback.filter(f => !(f.kind === 'edit' && f.on === 'look' && f.state === 'queued')) }); paint(b.id === current ? { ...b, look: u.look.look } : null) }
   push()
 }
 
@@ -129,7 +133,28 @@ function act(a: UserAction): void {
       if (a.do === 'archive') { save({ ...it, archived: true }); return leave(a.id) }
       // A board an agent draws on would only come back.
       if (it.live) return command({ do: 'toast', text: strings() === 'pt' ? 'Este quadro está em uso; arquive-o' : 'This board is in use. Put it away instead' })
-      void dropBoard(a.id, isTest ? async f => rmSync(f) : f => shell.trashItem(f)).then(() => leave(a.id), () => command({ do: 'toast', text: strings() === 'pt' ? 'Não foi possível excluir' : 'It could not be deleted' }))
+      void dropBoard(a.id, isTest ? async f => rmSync(f, { recursive: true }) : f => shell.trashItem(f)).then(() => leave(a.id), () => command({ do: 'toast', text: strings() === 'pt' ? 'Não foi possível excluir' : 'It could not be deleted' }))
+      return
+    }
+    case 'look': {
+      if (a.do === 'drop') { dropLook(a.name); return push() }
+      if (a.do === 'save') { if (b) { keepLook(a.name, b.look); command({ do: 'toast', text: say('Look saved', 'Aparência guardada') }) } return push() }
+      const look = findLook(a.name)
+      if (!b || b.isExample || !look) return
+      remember()
+      // The ground is a drawing of this plan, so it stays under it.
+      const next: Board = { ...b, look: { ...look, ...(b.look.ground ? { ground: b.look.ground } : {}) }, feedback: tellEdit(b.feedback, 'look', `The user gave the board their saved look "${look.name}". Keep it unless they ask for another.`) }
+      save(next); paint(next)
+      return command({ do: 'toast', text: say('New look', 'Aparência nova'), undo: true })
+    }
+    case 'setting': settings = { ...settings, ...a.set }; writeJson(SETTINGS, settings); return push()
+    case 'export': if (b?.nodes.length) void saveAs(b, a.as, a.journey).catch(err => command({ do: 'toast', text: `${say('It could not be saved', 'Não foi possível salvar')}: ${String(err instanceof Error ? err.message : err).slice(0, 120)}` })); return
+    case 'reveal': {
+      if (a.node === undefined) { if (lastSaved && existsSync(lastSaved) && !isTest) shell.showItemInFolder(lastSaved); return }
+      const r = b?.nodes.find(n => n.id === a.node)?.results?.find(x => x.id === a.result)
+      if (r?.kind !== 'file') return
+      if (!existsSync(r.path)) return command({ do: 'toast', text: say('The file is no longer there', 'O arquivo não está mais lá') })
+      if (!isTest) shell.showItemInFolder(r.path)
       return
     }
     case 'open-board': if (getBoard(a.id)) show(a.id); return
@@ -183,11 +208,22 @@ function pickUp(id: string): string {
   return `\n\nThe user wrote on the board:\n${wordsFor(b, waiting)}\nAct on it, then report each with \`update\` (\`feedback: [{ id, reply }]\`).${more && `\n\n${more}`}`
 }
 
+/** Puts what steps produced beside the board, and on it. All in one go, so that no copy is swept away before its step shows it. */
+function withResults(b: Board, rows: unknown, idOf: (r: Record<string, unknown>) => string | undefined, issues: Issue[]): Board {
+  let next = b
+  for (const r of Array.isArray(rows) ? (rows as Record<string, unknown>[]) : []) {
+    const id = Array.isArray(r?.results) ? idOf(r) : undefined
+    if (id && b.nodes.some(n => n.id === id)) next = addResults(next, id, takeResults(b.id, id, r.results as unknown[], issues))
+  }
+  if (next !== b) sweepResults(next)
+  return next
+}
+
 interface Checked { issues: Issue[]; image?: string }
 let checker: BrowserWindow | undefined
 let checking: Promise<unknown> = Promise.resolve()
 /** Draws a board or a scene where nobody sees it and looks for cut text, overlaps and script errors. */
-function check(id: string, what: { scene?: string; view?: ViewId; journey?: string; shot?: boolean }): Promise<Checked> {
+function check(id: string, { shot, sharp, ...what }: Omit<DrawJob, 'snapshot'> & { shot?: boolean; /** Twice as fine, for a picture to keep. */ sharp?: boolean }): Promise<Checked> {
   const run = async (): Promise<Checked> => {
     if (!checker || checker.isDestroyed()) {
       checker = new BrowserWindow({ show: false, width: 1440, height: 900, webPreferences: prefs({ offscreen: true, backgroundThrottling: false }) })
@@ -201,11 +237,52 @@ function check(id: string, what: { scene?: string; view?: ViewId; journey?: stri
       ipcMain.once('checked', (_e, r: Issue[]) => { clearTimeout(t); done(r) })
       w.webContents.send('check', { snapshot: { ...snapshot(id), stage: { ...stage, mini: false } }, ...what })
     })
-    return { issues, ...(what.shot ? { image: (await w.webContents.capturePage()).resize({ width: 1200 }).toPNG().toString('base64') } : {}) }
+    if (sharp) {
+      const d = w.webContents.debugger
+      if (!d.isAttached()) d.attach('1.3')
+      const { data } = (await d.sendCommand('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: 1440, height: 900, scale: 2 } })) as { data: string }
+      return { issues, image: data }
+    }
+    return { issues, ...(shot ? { image: (await w.webContents.capturePage()).resize({ width: 1200 }).toPNG().toString('base64') } : {}) }
   }
   const next = checking.then(run, run)
   checking = next.catch(() => undefined)
   return next
+}
+
+// --- saving it for others: only ever at the person's own wish ---------------------------------------------------------
+
+let lastSaved: string | undefined, saving = false
+async function saveAs(b: Board, as: 'png' | 'pdf' | 'html', journey?: string): Promise<void> {
+  if (saving) return
+  const w = theWindow(), pages = pagesOf(b).filter(p => p.board.nodes.length), page = pages.find(p => p.id === journey) ?? pages[0]!
+  const title = [b.title, ...(as === 'png' && pages.length > 1 && page.title ? [page.title] : [])].join(', ').replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) || 'Diorama'
+  const kind = { png: say('Picture', 'Imagem'), pdf: 'PDF', html: say('Web page', 'Página web') }[as]
+  saving = true
+  try {
+    const picked = isTest ? { filePath: path.join(HOME, `${title}.${as}`) } : w ? await dialog.showSaveDialog(w, { defaultPath: path.join(app.getPath('documents'), `${title}.${as}`), filters: [{ name: kind, extensions: [as] }] }) : undefined
+    if (!picked?.filePath) return
+    if (as === 'pdf') command({ do: 'toast', text: say('Making the PDF…', 'Criando o PDF…') })
+    const made = as === 'html' ? pageOf(b, snapshot(b.id), (html, of) => sceneDoc(html, of))
+      : as === 'png' ? Buffer.from((await check(b.id, { journey: page.id, bare: 'titled', wait: 500, sharp: true })).image!, 'base64')
+      : await pdfOf(b, pages)
+    writeFileSync(picked.filePath, made)
+    lastSaved = picked.filePath
+    command({ do: 'toast', text: say('Saved', 'Salvo'), show: true })
+  } finally { saving = false }
+}
+async function pdfOf(b: Board, pages: Page[]): Promise<Buffer> {
+  const sheets: Sheet[] = [], many = pages.length > 1
+  const shot = async (journey: string, stop: number, wait = 260) => `data:image/png;base64,${(await check(b.id, { journey, view: 'presentation', stop, bare: 'plain', wait, sharp: true })).image!}`
+  for (const [i, p] of pages.entries()) {
+    sheets.push({ image: await shot(p.id, -1), title: many && i > 0 ? p.title ?? `${say('Journey', 'Jornada')} ${i + 1}` : b.title, say: i === 0 ? [many ? p.title : '', b.goal].filter(Boolean).join('. ') || undefined : undefined, notes: [] })
+    for (const [k, s] of storyOf(p.board, many).entries()) sheets.push({ image: await shot(p.id, k, b.scenes[s.scene ?? '']?.kind === 'handmade' ? 1500 : undefined), title: s.title, say: s.say, notes: notesAt(p.board, s).map(n => ({ kind: n.kind, text: n.text })) })
+  }
+  return printSheets(b, strings(), sheets, send => new Promise((done, fail) => {
+    const t = setTimeout(() => { ipcMain.removeAllListeners('printed'); fail(new Error('the pages took too long')) }, 20_000)
+    ipcMain.once('printed', () => { clearTimeout(t); done() })
+    send()
+  }))
 }
 
 /** Each journey is a page of its own, so each is drawn and looked at by itself. The picture is of the first. */
@@ -274,7 +351,7 @@ const handlers = {
     if (old) { const { session: _gone, ...rest } = old; putBoard({ ...rest, live: false, busy: false }); bySession.delete(session) }
     if (session) show(boardOf(session, task).id)
     open(true)
-    return { text: 'open' }
+    return { text: 'open', looks: savedLooks().map(l => l.name) }
   },
   async call(body: Record<string, unknown>): Promise<Reply> {
     const session = String(body.session ?? ''), tool = String(body.tool ?? '')
@@ -287,7 +364,10 @@ const handlers = {
     let reply: Reply
     switch (tool) {
       case 'board': {
-        const r = applyBoard(b, input, now)
+        const wanted = (typeof input.look === 'object' && input.look ? input.look : {}) as Record<string, unknown>, base = typeof wanted.use === 'string' ? findLook(wanted.use) : undefined
+        const r = applyBoard(b, base ? { ...input, look: { ...base, ...wanted } } : input, now)
+        if (wanted.use !== undefined && !base) r.issues.push({ level: 'fix', where: 'look.use', text: savedLooks().length ? `There is no saved look "${String(wanted.use).slice(0, 40)}". There are: ${savedLooks().map(l => `"${l.name}"`).join(', ')}.` : 'The user has saved no looks. Make one for this task.' })
+        r.board = withResults(r.board, input.nodes, x => slug(x.id) ?? slug(x.title), r.issues)
         const lookChanged = r.board.look !== b.look
         if (lookChanged && b.look !== DEFAULT_LOOK) remember()
         save(r.board)
@@ -301,6 +381,7 @@ const handlers = {
       }
       case 'update': {
         const r = applyUpdate(b, Array.isArray(input.updates) ? (input.updates as Record<string, unknown>[]) : [], by, now)
+        r.board = withResults(r.board, input.updates, x => slug(x.node), r.issues)
         const replies = new Map((Array.isArray(input.feedback) ? (input.feedback as Record<string, unknown>[]) : []).map(f => [String(f.id), typeof f.reply === 'string' ? f.reply.slice(0, 400) : '']))
         const next = { ...r.board, feedback: r.board.feedback.map(f => (replies.has(f.id) ? { ...f, state: 'done' as const, ...(replies.get(f.id) ? { reply: replies.get(f.id)! } : {}) } : f)) }
         save(next)
@@ -366,7 +447,7 @@ const handlers = {
 
 // --- start ----------------------------------------------------------------------------------------------------------
 
-const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png' }
+const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg' }
 const APP_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-src diorama:; connect-src 'none'; base-uri 'none'; form-action 'none'"
 const SCENE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'"
 /** Tells the window about errors, and gives the agent's drawing the board's colours and the current step. */
@@ -386,6 +467,9 @@ function fontsFor(look: Look): string {
   }).join('')
 }
 
+/** A sealed drawing as the page its frame loads. */
+const sceneDoc = (html: string, of: Board | undefined): string => `<!doctype html>${SCENE_HEAD}<style>${of ? fontsFor(of.look) : ''}</style>${html}`
+
 function serve(): void {
   const root = path.join(__dirname, 'renderer')
   protocol.handle('diorama', async req => {
@@ -394,10 +478,10 @@ function serve(): void {
       const [, board, kind, id] = url.pathname.split('/').map(decodeURIComponent)
       const of = getBoard(board), scene = kind === 's' ? of?.scenes[id ?? ''] : undefined
       const html = scene?.kind === 'handmade' ? scene.html : kind === 'p' ? stage.panels.find(p => p.id === id)?.html : undefined
-      return html === undefined ? new Response('', { status: 404 }) : new Response(`<!doctype html>${SCENE_HEAD}<style>${of ? fontsFor(of.look) : ''}</style>${html}`, { headers: { 'content-type': 'text/html', 'content-security-policy': SCENE_CSP } })
+      return html === undefined ? new Response('', { status: 404 }) : new Response(sceneDoc(html, of), { headers: { 'content-type': 'text/html', 'content-security-policy': SCENE_CSP } })
     }
-    const file = path.normalize(path.join(root, url.pathname))
-    if (url.host !== 'app' || !file.startsWith(root + path.sep) || !existsSync(file)) return new Response('', { status: 404 })
+    const result = resultFile(url.pathname), file = result ?? path.normalize(path.join(root, url.pathname))
+    if (url.host !== 'app' || (!result && !file.startsWith(root + path.sep)) || !existsSync(file)) return new Response('', { status: 404 })
     const res = await net.fetch(pathToFileURL(file).toString())
     return new Response(res.body, { headers: { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream', 'content-security-policy': APP_CSP } })
   })

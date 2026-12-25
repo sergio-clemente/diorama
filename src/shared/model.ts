@@ -3,7 +3,7 @@ import { PLATE, layoutNodes, layoutParts, overlaps, rowOf } from './layout'
 import { pagesOf, settleJourneys, stopsBy } from './journeys'
 import {
   FONTS, NODE_TYPES, NOTE_KINDS, PART_KINDS, SCENE_KINDS, STATES,
-  type AgentOnBoard, type Board, type BoardNode, type Feedback, type Ground, type Issue, type Journey, type Look, type NodeState, type Note, type Scene, type Stop, type ViewId,
+  type AgentOnBoard, type Board, type BoardNode, type Feedback, type Ground, type Issue, type Journey, type Look, type NodeState, type Note, type Result, type Scene, type Stop, type ViewId,
 } from './types'
 
 type Raw = Record<string, unknown>
@@ -12,7 +12,7 @@ const list = (v: unknown): Raw[] => (Array.isArray(v) ? v.map(obj) : [])
 const str = (v: unknown, max = 400): string | undefined => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined)
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 const one = <T extends string>(v: unknown, from: readonly T[], or: T): T => (from.includes(v as T) ? (v as T) : or)
-const slug = (v: unknown): string | undefined => str(v, 60)?.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || undefined
+export const slug = (v: unknown): string | undefined => str(v, 60)?.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || undefined
 /** A drawing is shown as a picture, so it runs nothing and loads nothing. It only draws with its namespace on. */
 const drawing = (v: unknown, max: number): string | undefined => {
   if (typeof v !== 'string' || v.length > max || !/^\s*<svg[\s>]/.test(v) || !v.includes('</svg>')) return undefined
@@ -231,6 +231,18 @@ export function applyBoard(b: Board, raw: Raw, now: number): { board: Board; iss
     for (const s of told) if (s.node && !ids.has(s.node)) issues.push({ level: 'fix', where: `story ${s.id}`, text: `There is no node "${s.node}".` })
   }
   return { board: next, issues: [...issues, ...checkBoard(next)] }
+}
+
+export type ResultChange = Result | { id: string; remove: true }
+/** What a step produced: the same id replaces what was there. */
+export function addResults(b: Board, node: string | undefined, changes: ResultChange[]): Board {
+  if (!changes.length) return b
+  return { ...b, nodes: b.nodes.map(n => {
+    if (n.id !== node) return n
+    let results = n.results ?? []
+    for (const c of changes) results = 'remove' in c ? results.filter(r => r.id !== c.id) : results.some(r => r.id === c.id) ? results.map(r => (r.id === c.id ? c : r)) : [...results, c]
+    return { ...n, results: results.slice(-12) }
+  }) }
 }
 
 /** Small reports, from the main agent or a worker: state, progress, what happens now, what was found. */

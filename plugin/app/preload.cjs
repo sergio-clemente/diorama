@@ -29,6 +29,10 @@ var api = {
   },
   onCheck: (f) => {
     import_electron.ipcRenderer.on("check", (_e, c) => f(c));
-  }
+  },
+  onPrint: (f) => {
+    import_electron.ipcRenderer.on("print", (_e, job) => f(job));
+  },
+  printed: () => import_electron.ipcRenderer.send("printed")
 };
 import_electron.contextBridge.exposeInMainWorld("diorama", api);

@@ -1,5 +1,5 @@
 import { SMALL, groupsOf, layoutNodes } from './layout'
-import type { Board, BoardNode, Journey, Stop } from './types'
+import type { Board, BoardNode, Journey, Note, Stop } from './types'
 
 /** One journey, cut out as a board of its own: only its steps, lines, tracks and stops. */
 export interface Page { id: string; title?: string | undefined; board: Board }
@@ -101,4 +101,18 @@ export function stateOf(nodes: BoardNode[]): 'waiting' | 'working' | 'done' | 'p
   if (nodes.some(n => n.state === 'waiting')) return 'waiting'
   if (nodes.some(n => n.state === 'working')) return 'working'
   return nodes.length > 0 && nodes.every(n => n.state === 'done' || n.state === 'skipped') ? 'done' : 'planned'
+}
+
+/** The agent's talk. A journey the agent hardly wrote about is told step by step, with what there is of it. */
+export function storyOf(b: Board, many: boolean): Stop[] {
+  if (b.story.length >= (many ? Math.min(3, b.nodes.length) : 1)) return b.story
+  const at = layoutNodes(b), from = (x: string, y: string) => at.get(x)!.col - at.get(y)!.col || at.get(x)!.row - at.get(y)!.row
+  return walk(b, from).map(n => ({ id: n.id, title: n.title, node: n.id, ...(n.text ? { say: n.text } : {}), ...b.story.find(s => s.node === n.id), chapter: b.tracks.find(t => t.id === n.track)?.title }))
+}
+/** The notes beside a stop: about the parts its scene lights up, or about its step. */
+export function notesAt(b: Board, on: { scene?: string | undefined; step?: number | undefined; node?: string | undefined; picked?: string | undefined }): Note[] {
+  const scene = on.scene ? b.scenes[on.scene] : undefined
+  if (!scene) return on.node ? b.notes.filter(n => n.on === on.node).slice(-3) : []
+  const step = scene.steps?.[on.step ?? 0], part = (n: Note) => n.on.slice(scene.id.length + 1)
+  return b.notes.filter(n => n.on.startsWith(`${scene.id}:`) && (!scene.steps?.length || step?.focus?.includes(part(n)) || on.picked === part(n))).slice(0, 3)
 }

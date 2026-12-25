@@ -13,7 +13,7 @@ export const PROTOCOL = 1
 const LINK = path.join(HOME, 'link.json')
 const MAX = 2 * 1024 * 1024
 
-export interface Reply { text: string; image?: string; isError?: boolean }
+export interface Reply { text: string; image?: string; isError?: boolean; /** With `open`: the looks the person has saved. */ looks?: string[] }
 export interface Handlers {
   open(body: Record<string, unknown>): Promise<Reply>
   call(body: Record<string, unknown>): Promise<Reply>

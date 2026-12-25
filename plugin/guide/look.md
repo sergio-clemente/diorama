@@ -2,6 +2,8 @@
 
 Two boards should never look alike by accident. The look comes from the world the task lives in: its places, tools, materials, light. Grocery deliveries at dusk became a night transit map with city windows that light up as work gets done. A study of moths might be a naturalist's notebook; a harbour project, the harbour at low tide.
 
+The user can save looks and give one to a board. When they ask for a saved look, start from it with `look: { use: "its name" }`, and add only what differs. Otherwise make a new one.
+
 Choose in this order:
 
 1. **A place and a time of day.** One sentence: "a night bus map over a sleeping city". If it would suit any project, go further into the subject.

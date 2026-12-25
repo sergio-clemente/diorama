@@ -5,6 +5,7 @@ import { act } from '../bridge'
 import { useWords } from '../strings'
 import { NameField, Title } from './Editable'
 import { Icon, STATE_ICON } from './icons'
+import { Results } from './Results'
 import type { Page } from '../../shared/journeys'
 
 export function Say({ on, kind = 'comment', placeholder, label, onDone, autoFocus }: { on: string; kind?: FeedbackKind; placeholder?: string; label?: string; onDone?: () => void; autoFocus?: boolean }) {
@@ -37,7 +38,7 @@ export function NoteCard({ note, board }: { note: Note; board: Board }) {
   )
 }
 
-export function Inspector({ board, node, pages, doubt, onClose, onOpen }: { board: Board; node: BoardNode; pages: Page[]; doubt?: string | undefined; onClose: () => void; onOpen: () => void }) {
+export function Inspector({ board, node, pages, doubt, onClose, onOpen, onView }: { onView: (i: number) => void; board: Board; node: BoardNode; pages: Page[]; doubt?: string | undefined; onClose: () => void; onOpen: () => void }) {
   const t = useWords()
   const [form, setForm] = useState<'add' | 'move' | 'change'>()
   useEffect(() => setForm(undefined), [node.id])
@@ -53,6 +54,7 @@ export function Inspector({ board, node, pages, doubt, onClose, onOpen }: { boar
       {node.now && <p className="nowline">{node.now}</p>}
       {node.text && <p>{node.text}</p>}
       {node.items && <ul className="items">{node.items.map((i, k) => <li key={k} data-done={!!i.done}><Icon name={i.done ? 'check' : 'dot'} size={15} />{i.text}</li>)}</ul>}
+      <Results node={node} onView={onView} />
       {scene ? <button className="button main" onClick={onOpen}><Icon name="inside" />{t.openScene}</button>
         : node.sceneWanted ? <p className="quiet">{t.explaining}</p>
         : !board.isExample && <button className="button" onClick={() => act({ type: 'feedback', kind: 'explain', on: node.id, text: '' })}><Icon name="inside" />{t.explain}</button>}

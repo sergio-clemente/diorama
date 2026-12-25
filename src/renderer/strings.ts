@@ -3,6 +3,9 @@ import type { NodeState } from '../shared/types'
 
 const en = {
   lang: 'en',
+  saveAs: 'Save as', asPicture: 'Picture of this journey', asPdf: 'Presentation, as a PDF', asPage: 'Web page to share', sound: 'Sound', voice: 'Read aloud', sounds: 'Soft sounds', noVoice: 'This computer has no voice for this language. Your system settings can add one.',
+  results: 'Results', enlarge: 'Enlarge', inFolder: 'Show in its folder', seeResults: (n: number) => (n === 1 ? 'See the result' : `See ${n} results`), slideCompare: 'Slide between before and after',
+  boardMenu: 'This board', looks: 'Looks', saveLook: 'Save this look', lookName: 'Name of the look', notOnExample: 'Examples keep their own look',
   atlas: 'Atlas', decisions: 'Decisions', moreViews: 'More', allDone: 'All done', upNext: 'Next',
   chosen: 'Chosen', youChose: 'You chose', stillOpen: 'Still open', notChosen: 'Not chosen', noChoices: 'Choices appear here as they are made.', onMap: 'See it on the map',
   find: 'Find a step', findHint: 'Find a step…', noneFound: 'No step has these words.',
@@ -28,6 +31,9 @@ const en = {
 }
 const pt: typeof en = {
   lang: 'pt',
+  saveAs: 'Salvar como', asPicture: 'Imagem desta jornada', asPdf: 'Apresentação em PDF', asPage: 'Página web para compartilhar', sound: 'Som', voice: 'Ler em voz alta', sounds: 'Sons suaves', noVoice: 'Este computador não tem voz para este idioma. As configurações do sistema podem adicionar uma.',
+  results: 'Resultados', enlarge: 'Ampliar', inFolder: 'Mostrar na pasta', seeResults: n => (n === 1 ? 'Ver o resultado' : `Ver ${n} resultados`), slideCompare: 'Deslizar entre antes e depois',
+  boardMenu: 'Este quadro', looks: 'Aparências', saveLook: 'Guardar esta aparência', lookName: 'Nome da aparência', notOnExample: 'Os exemplos mantêm a própria aparência',
   atlas: 'Atlas', decisions: 'Decisões', moreViews: 'Mais', allDone: 'Tudo pronto', upNext: 'A seguir',
   chosen: 'Escolhido', youChose: 'Você escolheu', stillOpen: 'Em aberto', notChosen: 'Não escolhido', noChoices: 'As escolhas aparecem aqui quando forem feitas.', onMap: 'Ver no mapa',
   find: 'Encontrar uma etapa', findHint: 'Encontrar uma etapa…', noneFound: 'Nenhuma etapa tem essas palavras.',

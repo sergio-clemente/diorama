@@ -2,6 +2,7 @@ import { scale } from '../../shared/layout'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ChartScene, CompareScene, HandmadeScene, MockupScene, SceneStep, SequenceScene, TimelineScene, TreeItem, TreeScene } from '../../shared/types'
 import { Icon, PartPicture, STATE_ICON } from '../ui/icons'
+import { isShared } from '../bridge'
 import { useWords } from '../strings'
 
 export function Sequence({ scene, step, index }: { scene: SequenceScene; step: SceneStep | undefined; index: number }) {
@@ -106,7 +107,7 @@ export function Chart({ scene }: { scene: ChartScene }) {
 }
 
 /** The agent's own page in a sealed frame: scripts run, but nothing outside it can be reached. */
-export function Sealed({ src, title, step, onProblem }: { src: string; title: string; step?: number; onProblem?: (text: string) => void }) {
+export function Sealed({ src, html, title, step, onProblem }: { src?: string; /** The whole document, in a page saved for others. */ html?: string; title: string; step?: number; onProblem?: (text: string) => void }) {
   const frame = useRef<HTMLIFrameElement>(null)
   const [ready, setReady] = useState(false)
   const t = useWords()
@@ -126,10 +127,10 @@ export function Sealed({ src, title, step, onProblem }: { src: string; title: st
     return () => removeEventListener('message', hear)
   }, [onProblem])
   useEffect(() => { if (ready && step !== undefined) frame.current?.contentWindow?.postMessage({ diorama: 'step', step }, '*') }, [ready, step])
-  return <iframe ref={frame} className={`sealed ${ready ? 'ready' : ''}`} data-ready={ready} sandbox="allow-scripts" src={src} title={title || t.openScene} />
+  return <iframe ref={frame} className={`sealed ${ready ? 'ready' : ''}`} data-ready={ready} sandbox="allow-scripts" {...(html === undefined ? { src } : { srcDoc: html })} title={title || t.openScene} />
 }
 export const Handmade = ({ scene, board, index, onProblem }: { scene: HandmadeScene; board: string; index: number; onProblem: ((t: string) => void) | undefined }) =>
-  <Sealed src={`diorama://scene/${board}/s/${scene.id}?v=${useMemo(() => scene.html.length + scene.html.split('').reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 7), [scene.html])}`} title={scene.title} step={index} {...(onProblem ? { onProblem } : {})} />
+  <Sealed {...(isShared ? { html: scene.html } : {})} src={`diorama://scene/${board}/s/${scene.id}?v=${useMemo(() => scene.html.length + scene.html.split('').reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 7), [scene.html])}`} title={scene.title} step={index} {...(onProblem ? { onProblem } : {})} />
 
 /** Runs once the element is in place, before it is seen. */
 export function useArrive(ref: React.RefObject<HTMLElement | null>, from: { x: number; y: number } | undefined, still: boolean) {

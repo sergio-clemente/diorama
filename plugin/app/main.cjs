@@ -23,9 +23,9 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 ));
 
 // src/main/index.ts
-var import_electron3 = require("electron");
-var import_node_fs4 = require("node:fs");
-var import_node_path5 = __toESM(require("node:path"), 1);
+var import_electron5 = require("electron");
+var import_node_fs6 = require("node:fs");
+var import_node_path8 = __toESM(require("node:path"), 1);
 var import_node_url = require("node:url");
 
 // src/shared/color.ts
@@ -242,6 +242,30 @@ function pagesOf(b) {
     };
   });
 }
+function walk(b, first) {
+  const wait = new Map(b.nodes.map((n2) => [n2.id, new Set(b.edges.filter((e) => e.to === n2.id && e.from !== n2.id).map((e) => e.from))])), byId = new Map(b.nodes.map((n2) => [n2.id, n2]));
+  const out = [], next = [];
+  while (wait.size) {
+    const ready = [...wait].filter(([, s]) => !s.size).map(([id2]) => id2).sort(first);
+    const id = next.findLast((x) => ready.includes(x)) ?? ready[0] ?? [...wait.keys()].sort(first)[0];
+    out.push(byId.get(id));
+    wait.delete(id);
+    for (const s of wait.values()) s.delete(id);
+    next.push(...b.edges.filter((e) => e.from === id && wait.has(e.to)).map((e) => e.to).sort(first).reverse());
+  }
+  return out;
+}
+function storyOf(b, many) {
+  if (b.story.length >= (many ? Math.min(3, b.nodes.length) : 1)) return b.story;
+  const at = layoutNodes(b), from = (x, y) => at.get(x).col - at.get(y).col || at.get(x).row - at.get(y).row;
+  return walk(b, from).map((n2) => ({ id: n2.id, title: n2.title, node: n2.id, ...n2.text ? { say: n2.text } : {}, ...b.story.find((s) => s.node === n2.id), chapter: b.tracks.find((t) => t.id === n2.track)?.title }));
+}
+function notesAt(b, on) {
+  const scene = on.scene ? b.scenes[on.scene] : void 0;
+  if (!scene) return on.node ? b.notes.filter((n2) => n2.on === on.node).slice(-3) : [];
+  const step = scene.steps?.[on.step ?? 0], part = (n2) => n2.on.slice(scene.id.length + 1);
+  return b.notes.filter((n2) => n2.on.startsWith(`${scene.id}:`) && (!scene.steps?.length || step?.focus?.includes(part(n2)) || on.picked === part(n2))).slice(0, 3);
+}
 
 // src/shared/types.ts
 var STATES = ["planned", "working", "waiting", "blocked", "done", "failed", "skipped"];
@@ -445,8 +469,8 @@ function applyBoard(b, raw, now) {
   });
   next.nodes = merge(b.nodes, list(raw.nodes), (r, was) => {
     const title = (was?.held?.title ? void 0 : str(r.title, 90)) ?? was?.title;
-    const kept = was?.held && [r.title !== void 0 && r.title !== was.title && was.held.title && "name", r.at !== void 0 && was.held.at && "place", r.journey !== void 0 && slug(r.journey) !== was.journey && was.held.journey && "journey"].filter(Boolean);
-    if (kept?.length) issues.push({ level: "hint", where: was.id, text: `The user chose its ${kept.join(" and ")}, so that stays.` });
+    const kept2 = was?.held && [r.title !== void 0 && r.title !== was.title && was.held.title && "name", r.at !== void 0 && was.held.at && "place", r.journey !== void 0 && slug(r.journey) !== was.journey && was.held.journey && "journey"].filter(Boolean);
+    if (kept2?.length) issues.push({ level: "hint", where: was.id, text: `The user chose its ${kept2.join(" and ")}, so that stays.` });
     if (!title) {
       issues.push({ level: "fix", where: String(r.id ?? "node"), text: "A node needs a title." });
       return null;
@@ -506,12 +530,21 @@ function applyBoard(b, raw, now) {
     });
     next.story = told;
     if (told.length && next.journeys.length > 1) {
-      const of = stopsBy(next, told), was = stopsBy(next, b.story), kept = b.story.filter((_, i) => !of.includes(was[i])), taken = new Set(kept.map((s) => s.id));
-      next.story = [...kept, ...told.map((s, i) => ({ ...s, journey: of[i], id: taken.has(s.id) ? `${of[i]}-${s.id}` : s.id }))];
+      const of = stopsBy(next, told), was = stopsBy(next, b.story), kept2 = b.story.filter((_, i) => !of.includes(was[i])), taken = new Set(kept2.map((s) => s.id));
+      next.story = [...kept2, ...told.map((s, i) => ({ ...s, journey: of[i], id: taken.has(s.id) ? `${of[i]}-${s.id}` : s.id }))];
     }
     for (const s of told) if (s.node && !ids.has(s.node)) issues.push({ level: "fix", where: `story ${s.id}`, text: `There is no node "${s.node}".` });
   }
   return { board: next, issues: [...issues, ...checkBoard(next)] };
+}
+function addResults(b, node, changes) {
+  if (!changes.length) return b;
+  return { ...b, nodes: b.nodes.map((n2) => {
+    if (n2.id !== node) return n2;
+    let results = n2.results ?? [];
+    for (const c of changes) results = "remove" in c ? results.filter((r) => r.id !== c.id) : results.some((r) => r.id === c.id) ? results.map((r) => r.id === c.id ? c : r) : [...results, c];
+    return { ...n2, results: results.slice(-12) };
+  }) };
 }
 function applyUpdate(b, updates, by, now) {
   const issues = [];
@@ -859,9 +892,9 @@ var import_node_path = __toESM(require("node:path"), 1);
 var HOME = process.env.DIORAMA_HOME || import_node_path.default.join((0, import_node_os.homedir)(), ".diorama");
 var BOARDS = import_node_path.default.join(HOME, "boards");
 (0, import_node_fs.mkdirSync)(BOARDS, { recursive: true });
-function writeJson(file, data) {
+function writeJson(file, data2) {
   const tmp = `${file}.tmp`;
-  (0, import_node_fs.writeFileSync)(tmp, JSON.stringify(data), { encoding: "utf8", mode: 384 });
+  (0, import_node_fs.writeFileSync)(tmp, JSON.stringify(data2), { encoding: "utf8", mode: 384 });
   (0, import_node_fs.renameSync)(tmp, file);
 }
 function readJson(file) {
@@ -922,6 +955,8 @@ async function dropBoard(id, bin) {
   flushBoards();
   const file = import_node_path.default.join(BOARDS, `${id}.json`);
   if ((0, import_node_fs.existsSync)(file)) await bin(file);
+  const pictures = import_node_path.default.join(HOME, "results", id);
+  if ((0, import_node_fs.existsSync)(pictures)) await bin(pictures);
   boards.delete(id);
   dirty.delete(id);
 }
@@ -1004,13 +1039,106 @@ function describe(w) {
   w.setAppDetails({ appId: APP_ID, ...isTest ? {} : { appIconPath: ICO, appIconIndex: 0, relaunchCommand: `"${process.execPath}" "${START}"`, relaunchDisplayName: NAME } });
 }
 
-// src/main/server.ts
+// src/main/looks.ts
+var import_node_path3 = __toESM(require("node:path"), 1);
+var FILE = import_node_path3.default.join(HOME, "looks.json");
+var kept = (readJson(FILE) ?? []).filter((k) => typeof k?.name === "string" && k.look?.palette && Array.isArray(k.look.backdrop));
+var same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+var coloursOf = (look3) => {
+  const sky = look3.backdrop.find((l) => l.kind === "sky");
+  return [...(sky?.kind === "sky" ? sky.colors : [look3.palette.surface]).slice(0, 3), look3.palette.surface, look3.palette.accent, look3.palette.ink];
+};
+var savedLooks = () => kept.map((k) => ({ name: k.name, colors: coloursOf(k.look) }));
+var findLook = (name) => kept.find((k) => same(k.name, name))?.look;
+function keepLook(name, look3) {
+  const { ground: _own, ...rest } = look3, called = name.trim().slice(0, 40);
+  if (!called) return;
+  kept = [{ name: called, look: { ...rest, name: called } }, ...kept.filter((k) => !same(k.name, called))].slice(0, 40);
+  writeJson(FILE, kept);
+}
+function dropLook(name) {
+  kept = kept.filter((k) => !same(k.name, name));
+  writeJson(FILE, kept);
+}
+
+// src/main/results.ts
+var import_electron2 = require("electron");
 var import_node_crypto = require("node:crypto");
 var import_node_fs3 = require("node:fs");
+var import_node_path4 = __toESM(require("node:path"), 1);
+var DIR = import_node_path4.default.join(HOME, "results");
+var MAX_BYTES = 30 * 1024 * 1024;
+var MAX_SIDE = 2e3;
+var isLocal = (p) => import_node_path4.default.isAbsolute(p) && !/^[\\/]{2}/.test(p);
+var resultsDir = (board) => import_node_path4.default.join(DIR, board);
+function resultFile(pathname) {
+  const m = /^\/results\/([a-z0-9_-]{1,80})\/([a-f0-9]{16}\.(?:png|jpg))$/.exec(pathname);
+  return m ? import_node_path4.default.join(DIR, m[1], m[2]) : null;
+}
+function copyIn(board, file) {
+  if (!isLocal(file)) return { problem: `"${file.slice(0, 120)}" is not a full path on this computer.` };
+  let bytes;
+  try {
+    const s = (0, import_node_fs3.statSync)(file);
+    if (!s.isFile() || s.size > MAX_BYTES) return { problem: `"${import_node_path4.default.basename(file)}" is not a picture under 30 MB.` };
+    bytes = (0, import_node_fs3.readFileSync)(file);
+  } catch {
+    return { problem: `There is no file "${file.slice(0, 200)}".` };
+  }
+  const isPng = bytes.subarray(0, 4).toString("hex") === "89504e47", isJpg = bytes.subarray(0, 3).toString("hex") === "ffd8ff";
+  let image = isPng || isJpg ? import_electron2.nativeImage.createFromBuffer(bytes) : import_electron2.nativeImage.createEmpty();
+  if (image.isEmpty()) return { problem: `"${import_node_path4.default.basename(file)}" is not a PNG or JPEG picture.` };
+  const { width, height } = image.getSize(), k = MAX_SIDE / Math.max(width, height);
+  if (k < 1) image = image.resize(width > height ? { width: MAX_SIDE, quality: "best" } : { height: MAX_SIDE, quality: "best" });
+  const name = `${(0, import_node_crypto.createHash)("sha256").update(bytes).digest("hex").slice(0, 16)}.${isPng ? "png" : "jpg"}`, to = import_node_path4.default.join(resultsDir(board), name);
+  if (!(0, import_node_fs3.existsSync)(to)) {
+    (0, import_node_fs3.mkdirSync)(resultsDir(board), { recursive: true });
+    (0, import_node_fs3.writeFileSync)(to, k < 1 ? isPng ? image.toPNG() : image.toJPEG(88) : bytes, { mode: 384 });
+  }
+  return { src: `/results/${board}/${name}` };
+}
+function takeResults(board, where, raw, issues) {
+  const bad = (text) => {
+    issues.push({ level: "fix", where: `results of ${where}`, text });
+    return [];
+  };
+  return raw.slice(0, 12).flatMap((x) => {
+    const r = typeof x === "object" && x ? x : {}, s = (k) => typeof r[k] === "string" && r[k].trim() ? r[k].trim() : void 0;
+    const title = s("title")?.slice(0, 90), id = (s("id") ?? title ?? "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").slice(0, 60);
+    if (!id) return bad("A result needs a `title`.");
+    if (r.remove === true) return [{ id, remove: true }];
+    if (!title) return bad("A result needs a `title`.");
+    const picture = s("picture"), before2 = s("before"), after = s("after"), file = s("file");
+    if (picture) {
+      const p = copyIn(board, picture);
+      return "problem" in p ? bad(p.problem) : [{ id, title, kind: "picture", src: p.src }];
+    }
+    if (before2 && after) {
+      const a = copyIn(board, before2), b = copyIn(board, after);
+      return "problem" in a ? bad(a.problem) : "problem" in b ? bad(b.problem) : [{ id, title, kind: "compare", before: a.src, after: b.src }];
+    }
+    if (file) return !isLocal(file) || !(0, import_node_fs3.existsSync)(file) ? bad(`There is no file "${file.slice(0, 200)}". Give its full path.`) : [{ id, title, kind: "file", path: import_node_path4.default.normalize(file) }];
+    return bad("Give a `picture`, a `before` and an `after`, or a `file`, each as a full path.");
+  });
+}
+function sweepResults(b) {
+  const used = new Set(b.nodes.flatMap((n2) => (n2.results ?? []).flatMap((r) => r.kind === "picture" ? [r.src] : r.kind === "compare" ? [r.before, r.after] : [])).map((s) => import_node_path4.default.posix.basename(s)));
+  let names = [];
+  try {
+    names = (0, import_node_fs3.readdirSync)(resultsDir(b.id));
+  } catch {
+    return;
+  }
+  for (const n2 of names) if (/^[a-f0-9]{16}\.(png|jpg)$/.test(n2) && !used.has(n2)) (0, import_node_fs3.rmSync)(import_node_path4.default.join(resultsDir(b.id), n2), { force: true });
+}
+
+// src/main/server.ts
+var import_node_crypto2 = require("node:crypto");
+var import_node_fs4 = require("node:fs");
 var import_node_http = require("node:http");
-var import_node_path3 = __toESM(require("node:path"), 1);
+var import_node_path5 = __toESM(require("node:path"), 1);
 var PROTOCOL = 1;
-var LINK = import_node_path3.default.join(HOME, "link.json");
+var LINK = import_node_path5.default.join(HOME, "link.json");
 var MAX = 2 * 1024 * 1024;
 var listeners = /* @__PURE__ */ new Map();
 function tell(session2, message) {
@@ -1031,7 +1159,7 @@ async function read(req) {
   return v;
 }
 async function startServer(h) {
-  const token = (0, import_node_crypto.randomBytes)(32).toString("base64url");
+  const token = (0, import_node_crypto2.randomBytes)(32).toString("base64url");
   const want = Buffer.from(`Bearer ${token}`);
   const send = (res, status, body) => {
     res.writeHead(status, { "content-type": "application/json" });
@@ -1041,7 +1169,7 @@ async function startServer(h) {
     void (async () => {
       const got = Buffer.from(req.headers.authorization ?? "");
       const local = /^127\.0\.0\.1(:\d+)?$/.test(req.headers.host ?? "");
-      if (!local || req.headers.origin || got.length !== want.length || !(0, import_node_crypto.timingSafeEqual)(got, want)) return send(res, 403, { text: "no" });
+      if (!local || req.headers.origin || got.length !== want.length || !(0, import_node_crypto2.timingSafeEqual)(got, want)) return send(res, 403, { text: "no" });
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (req.method === "GET" && url.pathname === "/v1/hello") return send(res, 200, { version: PROTOCOL, board: h.knows(url.searchParams.get("session") ?? "") });
       if (req.method === "GET" && url.pathname === "/v1/listen") {
@@ -1072,17 +1200,48 @@ async function startServer(h) {
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   writeJson(LINK, { version: PROTOCOL, port: server.address().port, token });
   return () => {
-    if (readJson(LINK)?.token === token) (0, import_node_fs3.rmSync)(LINK, { force: true });
+    if (readJson(LINK)?.token === token) (0, import_node_fs4.rmSync)(LINK, { force: true });
     server.close();
     server.closeAllConnections();
   };
 }
 
+// src/main/share.ts
+var import_electron4 = require("electron");
+var import_node_fs5 = require("node:fs");
+var import_node_path7 = __toESM(require("node:path"), 1);
+
+// src/shared/share.ts
+function forSharing(b) {
+  const { session: _session, archived: _archived, held: _held, ...rest } = b;
+  return {
+    ...rest,
+    isExample: true,
+    live: false,
+    busy: false,
+    agents: [],
+    feedback: [],
+    log: [],
+    views: b.views.filter((v) => v !== "agents"),
+    asks: b.asks.filter((a) => a.kind === "question" && a.answer !== void 0),
+    nodes: b.nodes.map(({ now: _now, sceneWanted: _wanted, saidAt: _said, held: _own, ...n2 }) => ({ ...n2, ...n2.results ? { results: n2.results.filter((r) => r.kind !== "file") } : {} }))
+  };
+}
+function covers(range, text) {
+  if (!range) return true;
+  const spans = range.split(",").map((r) => /U\+([0-9a-f?]+)(?:-([0-9a-f]+))?/i.exec(r.trim())).filter((m) => !!m).map((m) => [parseInt(m[1].replace(/\?/g, "0"), 16), parseInt(m[2] ?? m[1].replace(/\?/g, "f"), 16)]);
+  for (const c of new Set(text)) {
+    const p = c.codePointAt(0);
+    if (spans.some(([a, z]) => p >= a && p <= z)) return true;
+  }
+  return false;
+}
+
 // src/main/window.ts
-var import_electron2 = require("electron");
-var import_node_path4 = __toESM(require("node:path"), 1);
+var import_electron3 = require("electron");
+var import_node_path6 = __toESM(require("node:path"), 1);
 var ORIGIN = "diorama://app";
-var BOUNDS = import_node_path4.default.join(HOME, "window.json");
+var BOUNDS = import_node_path6.default.join(HOME, "window.json");
 var BAR = 44;
 var emptyStage = () => ({ css: "", panels: [], hidden: [], hold: false, mini: false });
 var win = null;
@@ -1094,7 +1253,7 @@ var noteActive = () => {
 };
 var isInUse = () => !!theWindow()?.isFocused() && Date.now() - lastActive < 5e3;
 function sealSession() {
-  const s = import_electron2.session.defaultSession;
+  const s = import_electron3.session.defaultSession;
   s.webRequest.onBeforeRequest((d, done) => done({ cancel: !/^(diorama|data|blob|devtools):/.test(d.url) && !(d.url.startsWith("file:") && d.webContentsId === void 0) }));
   s.setPermissionRequestHandler((_w, _p, done) => done(false));
   s.setPermissionCheckHandler(() => false);
@@ -1109,7 +1268,7 @@ function guard(w) {
   w.webContents.on("will-attach-webview", (e) => e.preventDefault());
 }
 var prefs = (extra = {}) => ({
-  preload: import_node_path4.default.join(__dirname, "preload.cjs"),
+  preload: import_node_path6.default.join(__dirname, "preload.cjs"),
   sandbox: true,
   contextIsolation: true,
   nodeIntegration: false,
@@ -1120,11 +1279,11 @@ var prefs = (extra = {}) => ({
 function openWindow(onKey, onReady) {
   const now = theWindow();
   if (now) return now;
-  const area = import_electron2.screen.getPrimaryDisplay().workArea;
+  const area = import_electron3.screen.getPrimaryDisplay().workArea;
   const saved = readJson(BOUNDS);
-  const seen2 = saved && import_electron2.screen.getAllDisplays().some((d) => saved.x < d.workArea.x + d.workArea.width - 80 && saved.x + saved.width > d.workArea.x + 80 && saved.y >= d.workArea.y - 10 && saved.y < d.workArea.y + d.workArea.height - 80);
+  const seen2 = saved && import_electron3.screen.getAllDisplays().some((d) => saved.x < d.workArea.x + d.workArea.width - 80 && saved.x + saved.width > d.workArea.x + 80 && saved.y >= d.workArea.y - 10 && saved.y < d.workArea.y + d.workArea.height - 80);
   const width = Math.min(1440, Math.round(area.width * 0.86)), height = Math.min(920, Math.round(area.height * 0.88));
-  win = new import_electron2.BrowserWindow({
+  win = new import_electron3.BrowserWindow({
     ...seen2 ? saved : { width, height },
     minWidth: 360,
     minHeight: 240,
@@ -1134,7 +1293,7 @@ function openWindow(onKey, onReady) {
     backgroundColor: "#26315F",
     titleBarStyle: "hidden",
     titleBarOverlay: { color: "#00000000", symbolColor: "#FFFFFF", height: BAR },
-    webPreferences: prefs(process.env.DIORAMA_HIDDEN === "1" ? { backgroundThrottling: false } : {})
+    webPreferences: prefs({ autoplayPolicy: "no-user-gesture-required", ...process.env.DIORAMA_HIDDEN === "1" ? { backgroundThrottling: false } : {} })
   });
   win.setMenu(null);
   describe(win);
@@ -1152,12 +1311,12 @@ function openWindow(onKey, onReady) {
     } else if (input.key === "F11") {
       e.preventDefault();
       onKey("fullscreen");
-    } else if (mod && input.shift && input.code === "KeyI" && !import_electron2.app.isPackaged) win?.webContents.toggleDevTools();
+    } else if (mod && input.shift && input.code === "KeyI" && !import_electron3.app.isPackaged) win?.webContents.toggleDevTools();
   });
-  let saving;
+  let saving2;
   const save2 = () => {
-    clearTimeout(saving);
-    saving = setTimeout(() => {
+    clearTimeout(saving2);
+    saving2 = setTimeout(() => {
       if (theWindow() && !before && !win.isFullScreen() && !win.isMaximized() && !win.isMinimized()) writeJson(BOUNDS, win.getBounds());
     }, 500);
   };
@@ -1185,7 +1344,7 @@ function setMini(on) {
   if (on && !before) {
     if (w.isFullScreen()) w.setFullScreen(false);
     before = w.getBounds();
-    const a = import_electron2.screen.getDisplayMatching(before).workArea;
+    const a = import_electron3.screen.getDisplayMatching(before).workArea;
     w.setAlwaysOnTop(true, "floating");
     w.setBounds({ width: 380, height: 260, x: a.x + a.width - 396, y: a.y + a.height - 276 });
   } else if (!on && before) {
@@ -1211,8 +1370,8 @@ function shapeWindow(c) {
   const w = theWindow();
   if (!w) return [];
   const did = [];
-  const displays = import_electron2.screen.getAllDisplays();
-  const target = displays[(n(c.screen) ?? 0) - 1] ?? import_electron2.screen.getDisplayMatching(w.getBounds());
+  const displays = import_electron3.screen.getAllDisplays();
+  const target = displays[(n(c.screen) ?? 0) - 1] ?? import_electron3.screen.getDisplayMatching(w.getBounds());
   const a = target.workArea;
   if (c.fullscreen !== void 0) {
     w.setFullScreen(c.fullscreen === true);
@@ -1255,8 +1414,8 @@ function shapeWindow(c) {
 }
 function notify(title, body) {
   const w = theWindow();
-  if (!w || w.isFocused() || isTest || !import_electron2.Notification.isSupported()) return;
-  const note = new import_electron2.Notification({ title, body, silent: true, ...process.platform === "darwin" ? {} : { icon: PICTURE } });
+  if (!w || w.isFocused() || isTest || !import_electron3.Notification.isSupported()) return;
+  const note = new import_electron3.Notification({ title, body, silent: true, ...process.platform === "darwin" ? {} : { icon: PICTURE } });
   note.on("click", () => {
     w.show();
     w.focus();
@@ -1264,18 +1423,64 @@ function notify(title, body) {
   note.show();
 }
 
+// src/main/share.ts
+var RENDERER = import_node_path7.default.join(__dirname, "renderer");
+var data = (file, type) => `data:${type};base64,${(0, import_node_fs5.readFileSync)(file).toString("base64")}`;
+var CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'";
+function pageOf(b, snap, scene) {
+  const board = forSharing(b);
+  board.scenes = Object.fromEntries(Object.entries(board.scenes).map(([id, s]) => [id, s.kind === "handmade" ? { ...s, html: scene(s.html, b) } : s]));
+  const picture = (src) => {
+    const f = resultFile(src);
+    try {
+      return f ? data(f, f.endsWith(".png") ? "image/png" : "image/jpeg") : "";
+    } catch {
+      return "";
+    }
+  };
+  board.nodes = board.nodes.map((n2) => n2.results ? { ...n2, results: n2.results.map((r) => r.kind === "picture" ? { ...r, src: picture(r.src) } : r.kind === "compare" ? { ...r, before: picture(r.before), after: picture(r.after) } : r) } : n2);
+  const assets = import_node_path7.default.join(RENDERER, "assets"), names = (0, import_node_fs5.readdirSync)(assets), read2 = (end) => names.filter((f) => f.endsWith(end)).map((f) => (0, import_node_fs5.readFileSync)(import_node_path7.default.join(assets, f), "utf8")).join("\n");
+  const fonts = [board.look.type.display, board.look.type.body].map((k) => FONTS[k].replace(/'/g, "")), text = JSON.stringify(board);
+  const css = read2(".css").replace(/@font-face\s*\{[^}]*\}/g, (face) => {
+    const family = /font-family:\s*["']?([^;"']+)/.exec(face)?.[1]?.trim(), file = /url\(["']?\.?\/?([^"')]+\.woff2)["']?\)/.exec(face)?.[1];
+    if (!family || !file || !fonts.includes(family) || !covers(/unicode-range:\s*([^;}]+)/.exec(face)?.[1], text)) return "";
+    return face.replace(/src:[^;}]+/, `src:url(${data(import_node_path7.default.join(assets, import_node_path7.default.basename(file)), "font/woff2")}) format("woff2")`);
+  });
+  const shared = { board, stage: { css: "", panels: [], hidden: [], hold: false, mini: false }, shelf: [], strings: snap.strings, looks: [], settings: { voice: false, sounds: false }, shared: true };
+  const safe2 = (s) => s.replace(/<\/(script|style)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
+  const title = board.title.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  return `<!doctype html>
+<html lang="${snap.strings}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${CSP}"><title>${title}</title><style>${safe2(css)}</style></head>
+<body><div id="root"></div><script type="application/json" id="board">${JSON.stringify(shared).replace(/</g, "\\u003c")}</script>
+<script>window.diorama=(()=>{let s=JSON.parse(document.getElementById('board').textContent);const f=[],no=()=>{};return{snapshot:async()=>s,onState:x=>f.push(x),onCommand:no,onCheck:no,onPrint:no,checked:no,printed:no,act:a=>{if(a.type==='setting'){s={...s,settings:{...s.settings,...a.set}};f.forEach(x=>x(s))}if(a.type==='fullscreen'){if(a.on)document.documentElement.requestFullscreen().catch(no);else document.exitFullscreen().catch(no)}}}})()</script>
+<script type="module">${safe2(read2(".js"))}</script></body></html>
+`;
+}
+async function printSheets(board, strings2, sheets, done) {
+  const w = new import_electron4.BrowserWindow({ show: false, width: 1440, height: 900, webPreferences: prefs({ backgroundThrottling: false }) });
+  try {
+    guard(w);
+    await w.loadURL(`${ORIGIN}/index.html?check=1&print=1`);
+    await done(() => w.webContents.send("print", { look: board.look, strings: strings2, sheets }));
+    return await w.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true, margins: { top: 0, bottom: 0, left: 0, right: 0 }, generateTaggedPDF: true });
+  } finally {
+    w.destroy();
+  }
+}
+
 // src/main/index.ts
-import_electron3.app.setPath("userData", import_node_path5.default.join(HOME, "app"));
+import_electron5.app.setPath("userData", import_node_path8.default.join(HOME, "app"));
 introduce();
-import_electron3.protocol.registerSchemesAsPrivileged([{ scheme: "diorama", privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
-var SETTINGS = import_node_path5.default.join(HOME, "settings.json");
+import_electron5.protocol.registerSchemesAsPrivileged([{ scheme: "diorama", privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+var SETTINGS = import_node_path8.default.join(HOME, "settings.json");
 var settings = readJson(SETTINGS) ?? {};
+var say = (en, pt) => strings() === "pt" ? pt : en;
 var current;
 var stage = emptyStage();
 var bySession = /* @__PURE__ */ new Map();
 var undo = [];
-var strings = () => settings.language ?? (import_electron3.app.getLocale().toLowerCase().startsWith("pt") ? "pt" : "en");
-var snapshot = (id = current) => ({ board: getBoard(id) ?? null, stage, shelf: shelf(), strings: strings() });
+var strings = () => settings.language ?? (import_electron5.app.getLocale().toLowerCase().startsWith("pt") ? "pt" : "en");
+var snapshot = (id = current) => ({ board: getBoard(id) ?? null, stage, shelf: shelf(), strings: strings(), looks: savedLooks(), settings: { voice: settings.voice === true, sounds: settings.sounds === true } });
 var queued = false;
 function push() {
   if (queued) return;
@@ -1354,7 +1559,7 @@ function undoOne() {
   if (u.window) restoreWindow(u.window);
   const b = getBoard(u.look?.id);
   if (b && u.look) {
-    putBoard({ ...b, look: u.look.look });
+    putBoard({ ...b, look: u.look.look, feedback: b.look === u.look.look ? b.feedback : b.feedback.filter((f) => !(f.kind === "edit" && f.on === "look" && f.state === "queued")) });
     paint(b.id === current ? { ...b, look: u.look.look } : null);
   }
   push();
@@ -1368,7 +1573,7 @@ function backAt(b) {
 }
 setInterval(() => {
   const b = getBoard(current);
-  if (b && !b.isExample && theWindow()?.isFocused() && import_electron3.powerMonitor.getSystemIdleTime() < 60) look2(b.id, Date.now());
+  if (b && !b.isExample && theWindow()?.isFocused() && import_electron5.powerMonitor.getSystemIdleTime() < 60) look2(b.id, Date.now());
 }, 2e4).unref();
 var tellEdit = (all, on, text) => [...all.filter((f) => !(f.kind === "edit" && f.state === "queued" && f.on === on)), { id: newId("f"), kind: "edit", on, text, state: "queued", at: Date.now() }].slice(-200);
 var isWord = (f) => f.state === "queued" && f.kind !== "edit";
@@ -1416,7 +1621,45 @@ function act(a) {
         return leave(a.id);
       }
       if (it.live) return command({ do: "toast", text: strings() === "pt" ? "Este quadro est\xE1 em uso; arquive-o" : "This board is in use. Put it away instead" });
-      void dropBoard(a.id, isTest ? async (f) => (0, import_node_fs4.rmSync)(f) : (f) => import_electron3.shell.trashItem(f)).then(() => leave(a.id), () => command({ do: "toast", text: strings() === "pt" ? "N\xE3o foi poss\xEDvel excluir" : "It could not be deleted" }));
+      void dropBoard(a.id, isTest ? async (f) => (0, import_node_fs6.rmSync)(f, { recursive: true }) : (f) => import_electron5.shell.trashItem(f)).then(() => leave(a.id), () => command({ do: "toast", text: strings() === "pt" ? "N\xE3o foi poss\xEDvel excluir" : "It could not be deleted" }));
+      return;
+    }
+    case "look": {
+      if (a.do === "drop") {
+        dropLook(a.name);
+        return push();
+      }
+      if (a.do === "save") {
+        if (b) {
+          keepLook(a.name, b.look);
+          command({ do: "toast", text: say("Look saved", "Apar\xEAncia guardada") });
+        }
+        return push();
+      }
+      const look3 = findLook(a.name);
+      if (!b || b.isExample || !look3) return;
+      remember();
+      const next = { ...b, look: { ...look3, ...b.look.ground ? { ground: b.look.ground } : {} }, feedback: tellEdit(b.feedback, "look", `The user gave the board their saved look "${look3.name}". Keep it unless they ask for another.`) };
+      save(next);
+      paint(next);
+      return command({ do: "toast", text: say("New look", "Apar\xEAncia nova"), undo: true });
+    }
+    case "setting":
+      settings = { ...settings, ...a.set };
+      writeJson(SETTINGS, settings);
+      return push();
+    case "export":
+      if (b?.nodes.length) void saveAs(b, a.as, a.journey).catch((err) => command({ do: "toast", text: `${say("It could not be saved", "N\xE3o foi poss\xEDvel salvar")}: ${String(err instanceof Error ? err.message : err).slice(0, 120)}` }));
+      return;
+    case "reveal": {
+      if (a.node === void 0) {
+        if (lastSaved && (0, import_node_fs6.existsSync)(lastSaved) && !isTest) import_electron5.shell.showItemInFolder(lastSaved);
+        return;
+      }
+      const r = b?.nodes.find((n2) => n2.id === a.node)?.results?.find((x) => x.id === a.result);
+      if (r?.kind !== "file") return;
+      if (!(0, import_node_fs6.existsSync)(r.path)) return command({ do: "toast", text: say("The file is no longer there", "O arquivo n\xE3o est\xE1 mais l\xE1") });
+      if (!isTest) import_electron5.shell.showItemInFolder(r.path);
       return;
     }
     case "open-board":
@@ -1487,33 +1730,87 @@ Act on it, then report each with \`update\` (\`feedback: [{ id, reply }]\`).${mo
 
 ${more}`}`;
 }
+function withResults(b, rows, idOf, issues) {
+  let next = b;
+  for (const r of Array.isArray(rows) ? rows : []) {
+    const id = Array.isArray(r?.results) ? idOf(r) : void 0;
+    if (id && b.nodes.some((n2) => n2.id === id)) next = addResults(next, id, takeResults(b.id, id, r.results, issues));
+  }
+  if (next !== b) sweepResults(next);
+  return next;
+}
 var checker;
 var checking = Promise.resolve();
-function check(id, what) {
+function check(id, { shot, sharp, ...what }) {
   const run = async () => {
     if (!checker || checker.isDestroyed()) {
-      checker = new import_electron3.BrowserWindow({ show: false, width: 1440, height: 900, webPreferences: prefs({ offscreen: true, backgroundThrottling: false }) });
+      checker = new import_electron5.BrowserWindow({ show: false, width: 1440, height: 900, webPreferences: prefs({ offscreen: true, backgroundThrottling: false }) });
       guard(checker);
       await checker.loadURL(`${ORIGIN}/index.html?check=1`);
     }
     const w = checker;
     const issues = await new Promise((done) => {
       const t = setTimeout(() => {
-        import_electron3.ipcMain.removeAllListeners("checked");
+        import_electron5.ipcMain.removeAllListeners("checked");
         done([{ level: "hint", where: "check", text: "The drawing took too long to check." }]);
       }, 9e3);
-      import_electron3.ipcMain.removeAllListeners("checked");
-      import_electron3.ipcMain.once("checked", (_e, r) => {
+      import_electron5.ipcMain.removeAllListeners("checked");
+      import_electron5.ipcMain.once("checked", (_e, r) => {
         clearTimeout(t);
         done(r);
       });
       w.webContents.send("check", { snapshot: { ...snapshot(id), stage: { ...stage, mini: false } }, ...what });
     });
-    return { issues, ...what.shot ? { image: (await w.webContents.capturePage()).resize({ width: 1200 }).toPNG().toString("base64") } : {} };
+    if (sharp) {
+      const d = w.webContents.debugger;
+      if (!d.isAttached()) d.attach("1.3");
+      const { data: data2 } = await d.sendCommand("Page.captureScreenshot", { format: "png", clip: { x: 0, y: 0, width: 1440, height: 900, scale: 2 } });
+      return { issues, image: data2 };
+    }
+    return { issues, ...shot ? { image: (await w.webContents.capturePage()).resize({ width: 1200 }).toPNG().toString("base64") } : {} };
   };
   const next = checking.then(run, run);
   checking = next.catch(() => void 0);
   return next;
+}
+var lastSaved;
+var saving = false;
+async function saveAs(b, as, journey) {
+  if (saving) return;
+  const w = theWindow(), pages = pagesOf(b).filter((p) => p.board.nodes.length), page = pages.find((p) => p.id === journey) ?? pages[0];
+  const title = [b.title, ...as === "png" && pages.length > 1 && page.title ? [page.title] : []].join(", ").replace(/[<>:"/\\|?*\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 90) || "Diorama";
+  const kind = { png: say("Picture", "Imagem"), pdf: "PDF", html: say("Web page", "P\xE1gina web") }[as];
+  saving = true;
+  try {
+    const picked = isTest ? { filePath: import_node_path8.default.join(HOME, `${title}.${as}`) } : w ? await import_electron5.dialog.showSaveDialog(w, { defaultPath: import_node_path8.default.join(import_electron5.app.getPath("documents"), `${title}.${as}`), filters: [{ name: kind, extensions: [as] }] }) : void 0;
+    if (!picked?.filePath) return;
+    if (as === "pdf") command({ do: "toast", text: say("Making the PDF\u2026", "Criando o PDF\u2026") });
+    const made = as === "html" ? pageOf(b, snapshot(b.id), (html, of) => sceneDoc(html, of)) : as === "png" ? Buffer.from((await check(b.id, { journey: page.id, bare: "titled", wait: 500, sharp: true })).image, "base64") : await pdfOf(b, pages);
+    (0, import_node_fs6.writeFileSync)(picked.filePath, made);
+    lastSaved = picked.filePath;
+    command({ do: "toast", text: say("Saved", "Salvo"), show: true });
+  } finally {
+    saving = false;
+  }
+}
+async function pdfOf(b, pages) {
+  const sheets = [], many = pages.length > 1;
+  const shot = async (journey, stop, wait = 260) => `data:image/png;base64,${(await check(b.id, { journey, view: "presentation", stop, bare: "plain", wait, sharp: true })).image}`;
+  for (const [i, p] of pages.entries()) {
+    sheets.push({ image: await shot(p.id, -1), title: many && i > 0 ? p.title ?? `${say("Journey", "Jornada")} ${i + 1}` : b.title, say: i === 0 ? [many ? p.title : "", b.goal].filter(Boolean).join(". ") || void 0 : void 0, notes: [] });
+    for (const [k, s] of storyOf(p.board, many).entries()) sheets.push({ image: await shot(p.id, k, b.scenes[s.scene ?? ""]?.kind === "handmade" ? 1500 : void 0), title: s.title, say: s.say, notes: notesAt(p.board, s).map((n2) => ({ kind: n2.kind, text: n2.text })) });
+  }
+  return printSheets(b, strings(), sheets, (send) => new Promise((done, fail) => {
+    const t = setTimeout(() => {
+      import_electron5.ipcMain.removeAllListeners("printed");
+      fail(new Error("the pages took too long"));
+    }, 2e4);
+    import_electron5.ipcMain.once("printed", () => {
+      clearTimeout(t);
+      done();
+    });
+    send();
+  }));
 }
 async function checkPages(id, pages, shot = false) {
   const all = [];
@@ -1612,7 +1909,7 @@ var handlers = {
     }
     if (session2) show(boardOf(session2, task).id);
     open(true);
-    return { text: "open" };
+    return { text: "open", looks: savedLooks().map((l) => l.name) };
   },
   async call(body) {
     const session2 = String(body.session ?? ""), tool = String(body.tool ?? "");
@@ -1625,7 +1922,10 @@ var handlers = {
     let reply;
     switch (tool) {
       case "board": {
-        const r = applyBoard(b, input, now);
+        const wanted = typeof input.look === "object" && input.look ? input.look : {}, base = typeof wanted.use === "string" ? findLook(wanted.use) : void 0;
+        const r = applyBoard(b, base ? { ...input, look: { ...base, ...wanted } } : input, now);
+        if (wanted.use !== void 0 && !base) r.issues.push({ level: "fix", where: "look.use", text: savedLooks().length ? `There is no saved look "${String(wanted.use).slice(0, 40)}". There are: ${savedLooks().map((l) => `"${l.name}"`).join(", ")}.` : "The user has saved no looks. Make one for this task." });
+        r.board = withResults(r.board, input.nodes, (x) => slug(x.id) ?? slug(x.title), r.issues);
         const lookChanged = r.board.look !== b.look;
         if (lookChanged && b.look !== DEFAULT_LOOK) remember();
         save(r.board);
@@ -1639,6 +1939,7 @@ var handlers = {
       }
       case "update": {
         const r = applyUpdate(b, Array.isArray(input.updates) ? input.updates : [], by, now);
+        r.board = withResults(r.board, input.updates, (x) => slug(x.node), r.issues);
         const replies = new Map((Array.isArray(input.feedback) ? input.feedback : []).map((f) => [String(f.id), typeof f.reply === "string" ? f.reply.slice(0, 400) : ""]));
         const next = { ...r.board, feedback: r.board.feedback.map((f) => replies.has(f.id) ? { ...f, state: "done", ...replies.get(f.id) ? { reply: replies.get(f.id) } : {} } : f) };
         save(next);
@@ -1712,7 +2013,7 @@ ${words([...r.issues, ...drawn.issues]) || "Checks passed."}` };
     if (b && !b.live) save({ ...b, live: true });
   }
 };
-var MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png" };
+var MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg" };
 var APP_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-src diorama:; connect-src 'none'; base-uri 'none'; form-action 'none'";
 var SCENE_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'";
 var SCENE_HEAD = `<meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden;background:transparent;color:var(--ink);font-family:var(--body,system-ui,sans-serif)}h1,h2,h3{font-family:var(--display,inherit)}</style><script>addEventListener('error',e=>parent.postMessage({diorama:'error',text:String(e.message)},'*'));addEventListener('unhandledrejection',e=>parent.postMessage({diorama:'error',text:String(e.reason)},'*'));addEventListener('message',e=>{const d=e.data||{};if(d.diorama==='look')for(const k in d.vars)document.documentElement.style.setProperty(k,d.vars[k]);if(d.diorama==='step')dispatchEvent(new CustomEvent('step',{detail:d.step}))});addEventListener('load',()=>parent.postMessage({diorama:'ready'},'*'))</script>`;
@@ -1722,42 +2023,43 @@ function fontsFor(look3) {
   return [.../* @__PURE__ */ new Set([look3.type.display, look3.type.body])].map((key) => {
     const known = fontCss.get(key);
     if (known !== void 0) return known;
-    const dir = import_node_path5.default.join(__dirname, "renderer", "assets"), name = FONT_FILES[key];
-    const css = !name || !(0, import_node_fs4.existsSync)(dir) ? "" : (0, import_node_fs4.readdirSync)(dir).filter((f) => f.startsWith(`${name}-latin-`) && /-latin-(wght|\d+)-normal-[^.]+\.woff2$/.test(f)).map((f) => `@font-face{font-family:${FONTS[key]};font-weight:${/-latin-(\d+)-/.exec(f)?.[1] ?? "100 900"};src:url(data:font/woff2;base64,${(0, import_node_fs4.readFileSync)(import_node_path5.default.join(dir, f)).toString("base64")}) format('woff2')}`).join("");
+    const dir = import_node_path8.default.join(__dirname, "renderer", "assets"), name = FONT_FILES[key];
+    const css = !name || !(0, import_node_fs6.existsSync)(dir) ? "" : (0, import_node_fs6.readdirSync)(dir).filter((f) => f.startsWith(`${name}-latin-`) && /-latin-(wght|\d+)-normal-[^.]+\.woff2$/.test(f)).map((f) => `@font-face{font-family:${FONTS[key]};font-weight:${/-latin-(\d+)-/.exec(f)?.[1] ?? "100 900"};src:url(data:font/woff2;base64,${(0, import_node_fs6.readFileSync)(import_node_path8.default.join(dir, f)).toString("base64")}) format('woff2')}`).join("");
     fontCss.set(key, css);
     return css;
   }).join("");
 }
+var sceneDoc = (html, of) => `<!doctype html>${SCENE_HEAD}<style>${of ? fontsFor(of.look) : ""}</style>${html}`;
 function serve() {
-  const root = import_node_path5.default.join(__dirname, "renderer");
-  import_electron3.protocol.handle("diorama", async (req) => {
+  const root = import_node_path8.default.join(__dirname, "renderer");
+  import_electron5.protocol.handle("diorama", async (req) => {
     const url = new URL(req.url);
     if (url.host === "scene") {
       const [, board, kind, id] = url.pathname.split("/").map(decodeURIComponent);
       const of = getBoard(board), scene = kind === "s" ? of?.scenes[id ?? ""] : void 0;
       const html = scene?.kind === "handmade" ? scene.html : kind === "p" ? stage.panels.find((p) => p.id === id)?.html : void 0;
-      return html === void 0 ? new Response("", { status: 404 }) : new Response(`<!doctype html>${SCENE_HEAD}<style>${of ? fontsFor(of.look) : ""}</style>${html}`, { headers: { "content-type": "text/html", "content-security-policy": SCENE_CSP } });
+      return html === void 0 ? new Response("", { status: 404 }) : new Response(sceneDoc(html, of), { headers: { "content-type": "text/html", "content-security-policy": SCENE_CSP } });
     }
-    const file = import_node_path5.default.normalize(import_node_path5.default.join(root, url.pathname));
-    if (url.host !== "app" || !file.startsWith(root + import_node_path5.default.sep) || !(0, import_node_fs4.existsSync)(file)) return new Response("", { status: 404 });
-    const res = await import_electron3.net.fetch((0, import_node_url.pathToFileURL)(file).toString());
-    return new Response(res.body, { headers: { "content-type": MIME[import_node_path5.default.extname(file)] ?? "application/octet-stream", "content-security-policy": APP_CSP } });
+    const result = resultFile(url.pathname), file = result ?? import_node_path8.default.normalize(import_node_path8.default.join(root, url.pathname));
+    if (url.host !== "app" || !result && !file.startsWith(root + import_node_path8.default.sep) || !(0, import_node_fs6.existsSync)(file)) return new Response("", { status: 404 });
+    const res = await import_electron5.net.fetch((0, import_node_url.pathToFileURL)(file).toString());
+    return new Response(res.body, { headers: { "content-type": MIME[import_node_path8.default.extname(file)] ?? "application/octet-stream", "content-security-policy": APP_CSP } });
   });
 }
-if (!import_electron3.app.requestSingleInstanceLock()) import_electron3.app.quit();
+if (!import_electron5.app.requestSingleInstanceLock()) import_electron5.app.quit();
 else {
-  import_electron3.app.on("second-instance", () => open(true));
-  void import_electron3.app.whenReady().then(async () => {
+  import_electron5.app.on("second-instance", () => open(true));
+  void import_electron5.app.whenReady().then(async () => {
     register();
     sealSession();
     serve();
-    loadBoards(import_node_path5.default.join(__dirname, "examples"));
-    import_electron3.ipcMain.handle("snapshot", () => snapshot());
-    import_electron3.ipcMain.on("act", (e, a) => {
+    loadBoards(import_node_path8.default.join(__dirname, "examples"));
+    import_electron5.ipcMain.handle("snapshot", () => snapshot());
+    import_electron5.ipcMain.on("act", (e, a) => {
       if (e.sender === theWindow()?.webContents) act(a);
     });
     const stop = await startServer(handlers);
-    import_electron3.app.on("will-quit", () => {
+    import_electron5.app.on("will-quit", () => {
       flushBoards();
       stop();
     });
@@ -1765,8 +2067,8 @@ else {
     if (first) current = first;
     if (!process.argv.includes("--quiet")) open(true);
   });
-  import_electron3.app.on("window-all-closed", () => import_electron3.app.quit());
-  import_electron3.app.on("browser-window-created", (_e, w) => w.on("closed", () => {
+  import_electron5.app.on("window-all-closed", () => import_electron5.app.quit());
+  import_electron5.app.on("browser-window-created", (_e, w) => w.on("closed", () => {
     if (!theWindow() && checker && !checker.isDestroyed() && w !== checker) checker.destroy();
   }));
 }
