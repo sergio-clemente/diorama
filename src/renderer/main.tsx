@@ -35,7 +35,10 @@ function Check() {
     void (async () => {
       await document.fonts.ready
       const sealed = job.scene && job.snapshot.board?.scenes[job.scene]?.kind === 'handmade'
-      await new Promise(r => setTimeout(r, sealed ? 1500 : job.wait ?? 350))
+      const pause = (ms: number) => new Promise(r => setTimeout(r, ms)), began = performance.now()
+      // A handmade scene says when it is there. On a busy computer that takes a while, and it is no fault of the drawing.
+      if (sealed) { while (!off && performance.now() - began < 5500 && !document.querySelector('.sealed[data-ready=true]')) await pause(50); await pause(Math.max(700, 1500 - (performance.now() - began))) }
+      else await pause(job.wait ?? 350)
       if (!off) api.checked([...problems.current, ...lookForProblems()].slice(0, 20))
     })()
     return () => { off = true }

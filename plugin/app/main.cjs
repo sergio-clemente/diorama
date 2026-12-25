@@ -28,32 +28,12 @@ var import_node_fs6 = require("node:fs");
 var import_node_path8 = __toESM(require("node:path"), 1);
 var import_node_url = require("node:url");
 
-// src/shared/color.ts
-var isHex = (c) => typeof c === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c);
-function rgb(hex) {
-  const h = hex.length === 4 ? [...hex.slice(1)].map((c) => c + c).join("") : hex.slice(1);
-  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
-}
-function luminance(hex) {
-  const [r, g, b] = rgb(hex).map((v) => {
-    const c = v / 255;
-    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-function contrast(a, b) {
-  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
-  return (x + 0.05) / (y + 0.05);
-}
-function mix(a, b, t) {
-  const [p, q] = [rgb(a), rgb(b)];
-  return "#" + p.map((v, i) => Math.round(v + (q[i] - v) * t).toString(16).padStart(2, "0")).join("");
-}
-
 // src/shared/layout.ts
 var COL = 244;
 var ROW = 176;
 var PLATE = 176;
+var isTilted = (b) => b.look?.node === "block" || !!b.look?.tilt;
+var lay = (p) => ({ x: p.x - p.y, y: (p.x + p.y) / 2 });
 function ranks(ids, edges) {
   const rank = new Map(ids.map((id) => [id, 0]));
   for (let pass = 0; pass < ids.length; pass++) {
@@ -117,7 +97,7 @@ function anglesOf(n2) {
   return [...spread(above).map((a) => 180 + a), ...spread(below)];
 }
 var MOST = 8;
-var radiusOf = (n2, pictured) => (n2 < 2 ? 180 : n2 <= 4 ? 214 : n2 <= 6 ? 256 : 348) + (pictured ? 26 : 0);
+var radiusOf = (n2, pictured, tilted = false) => (n2 < 2 ? 180 : n2 <= 4 ? 214 : n2 <= 6 ? 256 : 348) + (tilted ? 86 : pictured ? 26 : 0);
 var meet = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 function ringRect(g, row, pictured) {
   const x = g.col * COL, y = g.row * row, all = anglesOf(g.loop.steps.length).map((a) => ({ x: Math.cos(a * Math.PI / 180) * g.r, y: Math.sin(a * Math.PI / 180) * g.r })), up = pictured ? 74 : 44;
@@ -171,7 +151,7 @@ function withRings(board, loops2) {
   const ids = [...new Set(board.nodes.map((n2) => key(n2.id)))], rank = ranks(ids, board.edges.map((e) => ({ from: key(e.from), to: key(e.to) })));
   const lane = new Map(board.tracks.map((t, i) => [t.id, i])), laneOf = (track) => lane.get(track ?? "") ?? 0;
   const rings = loops2.map((loop) => {
-    const own2 = loop.steps.flatMap((id) => byId.get(id) ?? []), r = radiusOf(loop.steps.length, pictured), put = own2.flatMap((n2) => n2.at ?? []);
+    const own2 = loop.steps.flatMap((id) => byId.get(id) ?? []), r = radiusOf(loop.steps.length, pictured, isTilted(board)), put = own2.flatMap((n2) => n2.at ?? []);
     const by = loop.at ?? (put.length === own2.length ? { col: put.reduce((s, c) => s + c.col, 0) / put.length, row: put.reduce((s, c) => s + c.row, 0) / put.length } : void 0);
     const box = ringRect({ loop, col: 0, row: 0, r }, high, pictured);
     const wide = Math.max(0, Math.ceil((box.x1 + PLATE / 2 + 40) / COL * 2) / 2 - 1);
@@ -202,7 +182,7 @@ function withRings(board, loops2) {
     const angles = anglesOf(g.loop.steps.length);
     g.loop.steps.forEach((id, i) => {
       const a = (angles[i] ?? 0) * Math.PI / 180;
-      if (byId.has(id)) cells.set(id, angles.length ? { col: g.col + Math.cos(a) * g.r / COL, row: g.row + Math.sin(a) * g.r / high } : { col: g.col, row: g.row - 44 / high });
+      if (byId.has(id)) cells.set(id, angles.length ? { col: g.col + Math.cos(a) * g.r / COL, row: g.row + Math.sin(a) * g.r / high } : isTilted(board) ? { col: g.col - 52 / COL, row: g.row - 52 / high } : { col: g.col, row: g.row - 44 / high });
     });
   }
   return { cells: new Map(board.nodes.map((n2) => [n2.id, cells.get(n2.id)])), rings: loops2.map((l) => placed.find((g) => g.loop === l)) };
@@ -228,7 +208,8 @@ function layoutParts(scene) {
   settle(cells, fixed);
   return cells;
 }
-var rowOf = (b) => !b.look?.ground && b.nodes.some((n2) => n2.picture) ? 216 : ROW;
+var rowOf = (b) => b.look?.tilt && b.look.node !== "block" ? COL : isTilted(b) || !b.look?.ground && b.nodes.some((n2) => n2.picture) ? 216 : ROW;
+var deepOf = (b) => b.look.node === "block" ? 178 : b.look.tilt && b.nodes.some((n2) => n2.picture) ? 200 : b.look.node === "note" ? 156 : b.nodes.some((n2) => n2.picture) ? 184 : 148;
 function overlaps(cells, w = PLATE + 8, h = 118, row = ROW) {
   const all = [...cells];
   const out = [];
@@ -236,6 +217,36 @@ function overlaps(cells, w = PLATE + 8, h = 118, row = ROW) {
     if (Math.abs(p.col - q.col) * COL < w && Math.abs(p.row - q.row) * row < h) out.push([a, b]);
   }));
   return out;
+}
+function crowded(b, cells) {
+  const row = rowOf(b);
+  if (b.look.node === "block" || !b.look.tilt) return overlaps(cells, PLATE + 8, deepOf(b), row);
+  return overlaps(new Map([...cells].map(([id, c]) => {
+    const p = lay({ x: c.col * COL, y: c.row * row });
+    return [id, { col: p.x / COL, row: p.y / row }];
+  })), PLATE + 8, deepOf(b), row);
+}
+
+// src/shared/color.ts
+var isHex = (c) => typeof c === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c);
+function rgb(hex) {
+  const h = hex.length === 4 ? [...hex.slice(1)].map((c) => c + c).join("") : hex.slice(1);
+  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+}
+function luminance(hex) {
+  const [r, g, b] = rgb(hex).map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function contrast(a, b) {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+function mix(a, b, t) {
+  const [p, q] = [rgb(a), rgb(b)];
+  return "#" + p.map((v, i) => Math.round(v + (q[i] - v) * t).toString(16).padStart(2, "0")).join("");
 }
 
 // src/shared/loops.ts
@@ -521,9 +532,16 @@ function ground(raw, was, where, issues) {
   if (raw === null) return void 0;
   const g = obj(raw), at = obj(g.at), size = obj(g.size), land = drawing(g.svg, 2e5);
   const [col, row, cols, rows] = [at.col, at.row, size.cols, size.rows].map(num);
-  if (land && col !== void 0 && row !== void 0 && cols !== void 0 && rows !== void 0) return { svg: land, at: { col, row }, size: { cols, rows } };
+  if (land && col !== void 0 && row !== void 0 && cols !== void 0 && rows !== void 0) return { svg: land, at: { col, row }, size: { cols, rows }, ...typeof g.fade === "boolean" ? { fade: g.fade } : {} };
   if (raw) issues.push({ level: "fix", where, text: 'Write it as { svg: "<svg \u2026>", at: { col, row }, size: { cols, rows } }.' });
   return was;
+}
+function floor(raw, was, issues) {
+  if (raw === void 0) return was;
+  if (raw === null) return void 0;
+  const f = obj(raw), kinds = ["grid", "tiles", "dots", "waves", "plain"], pattern = kinds.find((k) => k === f.pattern);
+  if (f.pattern !== void 0 && !pattern || [f.color, f.line].some((c) => c !== void 0 && !isHex(c))) issues.push({ level: "fix", where: "look.floor", text: `Write it as { pattern, color, line }: the pattern is one of ${kinds.join(", ")}, the colours are hex.` });
+  return clean({ pattern: pattern ?? was?.pattern, color: isHex(f.color) ? f.color : was?.color, line: isHex(f.line) ? f.line : was?.line });
 }
 function look(raw, was, issues) {
   const p = obj(raw.palette), t = obj(raw.type);
@@ -561,11 +579,14 @@ function look(raw, was, issues) {
     name: str(raw.name, 60) ?? was.name,
     palette: clean({ surface: hex("surface"), ink: hex("ink"), muted: hex("muted"), onSky: hex("onSky"), accent: hex("accent"), part: isHex(p.part) ? p.part : was.palette.part, states: { ...was.palette.states, ...states } }),
     type: { display: font("display"), body: font("body") },
-    node: one(raw.node, ["station", "card", "note"], was.node),
+    node: one(raw.node, ["station", "card", "note", "block"], was.node),
     edge: one(raw.edge, ["transit", "curve", "thread", "trail"], was.edge),
     traveller: one(raw.traveller, ["train", "dot", "none"], was.traveller),
+    turn: one(raw.turn, ["slide", "fade", "zoom", "none"], was.turn ?? "slide"),
+    tilt: raw.tilt === void 0 ? was.tilt : raw.tilt === true || void 0,
     corner: Math.min(28, Math.max(0, num(raw.corner) ?? was.corner)),
     pace: Math.min(3, Math.max(0.5, num(raw.pace) ?? was.pace ?? 1)),
+    floor: floor(raw.floor, was.floor, issues),
     backdrop,
     ring,
     ground: ground(raw.ground, was.ground, "look.ground", issues)
@@ -582,6 +603,7 @@ function checkBoard(b) {
   need(muted, surface, 4.5, "look.palette.muted", "Quiet text on panels");
   const sky = b.look.backdrop.find((l) => l.kind === "sky");
   if (sky?.kind === "sky") for (const c of sky.colors.slice(0, -1)) need(onSky, c, 3, "look.palette.onSky", `Text on the sky colour ${c}`);
+  if (b.look.floor?.color && (b.look.tilt || b.look.node === "block")) need(onSky, b.look.floor.color, 3, "look.palette.onSky", "Words written on the floor");
   if (b.look.ring?.fill) need(b.look.ring.ink ?? ink, b.look.ring.fill, 4.5, "look.ring.ink", "Text inside a ring");
   const pages = pagesOf(b);
   for (const { board: p } of pages) if (p.loops?.length) for (const [g, id] of ringClashes(layoutPlan(p).cells, layoutPlan(p).rings, rowOf(p), p.nodes.some((n2) => n2.picture))) out.push({ level: "fix", where: `loop ${g}, ${id}`, text: "They stand in the same place. A ring needs about three columns and three rows: move one with `at`, or leave `at` out of both." });
@@ -591,7 +613,7 @@ function checkBoard(b) {
     if (!l.until && !l.times && !l.every) out.push({ level: "fix", where: `loop ${l.id}`, text: "Say what ends it, or how often it runs: `until`, `times` or `every`." });
     if ((l.until?.length ?? 0) > 34) out.push({ level: "fix", where: `loop ${l.id}`, text: "Keep `until` under 34 characters, so it fits inside the ring. The detail goes in a note." });
   }
-  for (const { board: p } of pages) for (const [a, c] of overlaps(layoutPlan(p).cells, PLATE + 8, p.look.node === "note" ? 156 : p.nodes.some((n2) => n2.picture) ? 184 : 148, rowOf(p))) out.push({ level: "fix", where: `${a}, ${c}`, text: "The title of one covers the picture or title of the other. Give one another `at`: a whole column or a whole row away." });
+  for (const { board: p } of pages) for (const [a, c] of crowded(p, layoutPlan(p).cells)) out.push({ level: "fix", where: `${a}, ${c}`, text: "The title of one covers the picture or title of the other. Give one another `at`: a whole column or a whole row away." });
   for (const n2 of b.nodes) {
     if (n2.title.length > 44) out.push({ level: "fix", where: n2.id, text: "The title is long for its plate. Keep it under 44 characters and move the rest to `text`." });
     if (n2.scene && !b.scenes[n2.scene]) out.push({ level: "hint", where: n2.id, text: `Its scene "${n2.scene}" has not arrived yet.` });
@@ -1059,7 +1081,7 @@ function fits(page, id, at) {
   const shift = (c) => ({ col: c.col + at.col - was.col, row: c.row + at.row - was.row });
   const cells = new Map([...plan.cells].map(([k, c]) => [k, mine.includes(k) ? shift(c) : c])), rings = plan.rings.map((g) => g.loop.id === ring?.id ? { ...g, ...shift(g) } : g);
   if (ringClashes(cells, rings, rowOf(page), pictured).some(([g, k]) => k === id || g === ring?.id || k === ring?.id)) return false;
-  return !overlaps(cells, PLATE + 8, page.look.node === "note" ? 156 : pictured ? 184 : 148, rowOf(page)).some(([x, y]) => mine.includes(x) !== mine.includes(y));
+  return !crowded(page, cells).some(([x, y]) => mine.includes(x) !== mine.includes(y));
 }
 function own(b) {
   if (b.journeys?.length) return b;
@@ -1468,7 +1490,7 @@ async function startServer(h) {
       const local = /^127\.0\.0\.1(:\d+)?$/.test(req.headers.host ?? "");
       if (!local || req.headers.origin || got.length !== want.length || !(0, import_node_crypto2.timingSafeEqual)(got, want)) return send(res, 403, { text: "no" });
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
-      if (req.method === "GET" && url.pathname === "/v1/hello") return send(res, 200, { version: PROTOCOL, board: h.knows(url.searchParams.get("session") ?? "") });
+      if (req.method === "GET" && url.pathname === "/v1/hello") return send(res, 200, { version: PROTOCOL, ...h.knows(url.searchParams.get("session") ?? "") });
       if (req.method === "GET" && url.pathname === "/v1/listen") {
         const s = url.searchParams.get("session") ?? "";
         listeners.get(s)?.end();
@@ -2304,7 +2326,10 @@ ${words([...r.issues, ...drawn.issues]) || "Checks passed."}` };
     save(b);
     return reminder(b.id);
   },
-  knows: (session2) => !!boardFor(session2),
+  knows: (session2) => {
+    const b = boardFor(session2);
+    return { board: !!b, deep: !!b && isTilted(b) };
+  },
   listening(session2) {
     const b = boardFor(session2);
     if (b && !b.live) save({ ...b, live: true });

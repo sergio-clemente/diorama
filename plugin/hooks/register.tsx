@@ -13,16 +13,18 @@ const STREAM_MS = 9 * 60_000
 const hasBoard = atom({ plugin: 'diorama', key: 'hasBoard' } as const, false)
 const isOpening = atom({ plugin: 'diorama', key: 'isOpening' } as const, false)
 
-/** This session's side of the link. Nothing here runs, and nothing is sent, until the user has typed `/diorama`. */
+/** This session's side of the link. Nothing here runs, and nothing is sent, until the user has typed `/diorama` or `/diorama-3d`. */
 const my = {
   session: '', on: false, link: null as LinkFile | null, gen: 0,
   queue: [] as SessionEvent[], timer: undefined as { cancel: () => void } | undefined,
   /** Whether the main agent is in the middle of a turn. */
   busy: false, agents: new Set<string>(), offered: false,
   /** What the user asked for while the window's runtime was missing. */
-  waiting: undefined as string | undefined,
+  waiting: undefined as { task: string; deep: boolean } | undefined,
   /** Claude was told that the window is closed; `back` once the user has opened it again and Claude does not know yet. */
   closed: false, back: false,
+  /** Where the app has a line under the message box: the button stands there, and not above the box. */
+  under: new Set<string>(),
   /** What the window wants Claude to know: the user's own changes, and steps that look out of date. */
   remind: '',
 }
@@ -152,17 +154,21 @@ async function reopen($: Engine): Promise<void> {
 }
 
 const NAMES = TOOLS.map(t => `mcp__diorama__${t.name}`).join(',')
-export function promptFor(task: string, root: string, looks: readonly string[] = []): string {
-  const start = `Read ${root}/guide/GUIDE.md, then load the board's tools with ToolSearch: "select:${NAMES}".${looks.length ? ` I have saved these looks: ${looks.map(l => `"${l}"`).join(', ')}. Use one only if I ask for it or it plainly suits this task.` : ''}`
+/** Which way the map is seen: flat by itself, at an angle when the user typed `/diorama-3d`. */
+const FLAT = ' Draw the map flat: no `tilt` and no blocks, unless my own words ask for perspective.'
+const DEEP = ' I want the map in perspective: read "Seen at an angle" in look.md, and take `tilt: true` with drawings that stand on the ground, or `node: "block"` when the parts are the point.'
+export const TURN = (root: string): string => `Show this board in perspective.\n\nRead "Seen at an angle" in ${root}/guide/look.md, then change only its look with one \`board\` call, and draw its pictures and ground again for that angle. Keep every step, state, line, note and scene as it is. Do not stop the work: carry on with it afterwards.`
+export function promptFor(task: string, root: string, looks: readonly string[] = [], deep = false): string {
+  const start = `Read ${root}/guide/GUIDE.md, then load the board's tools with ToolSearch: "select:${NAMES}".${looks.length ? ` I have saved these looks: ${looks.map(l => `"${l}"`).join(', ')}. Use one only if I ask for it or it plainly suits this task.` : ''}${deep ? DEEP : FLAT}`
   return task
     ? `Show this work as a Diorama board, plan first.\n\nThe task: ${task}\n\n${start} The Diorama window is already open and empty. Look at what you need to plan well, then draw the plan and its look, add about three scenes that explain it, open the presentation, and ask me to approve it with \`ask\` (\`kind: "approval"\`). Do not start the work before I approve.`
     : `Turn the work we are doing in this conversation into a Diorama board.\n\n${start} The Diorama window is already open and empty. Draw what is done, what is happening now and what is left, with a look made for this task. Do not stop the work: carry on with it afterwards and keep the board up to date.`
 }
 
-async function begin($: Engine, task: string): Promise<{ text: string }> {
+async function begin($: Engine, task: string, deep: boolean): Promise<{ text: string }> {
   const opened = await openWindow($)
   if ('problem' in opened) {
-    if (opened.problem === 'missing') my.waiting = task
+    if (opened.problem === 'missing') my.waiting = { task, deep }
     return { text: PROBLEMS[opened.problem] }
   }
   const hello = await ask($, opened.link, `/v1/hello?session=${encodeURIComponent(my.session)}`)
@@ -170,15 +176,33 @@ async function begin($: Engine, task: string): Promise<{ text: string }> {
   const shown = await ask($, opened.link, '/v1/open', { session: my.session, title: task.slice(0, 90), fresh: !!task })
   const looks = Array.isArray(shown?.looks) ? shown.looks.filter((l): l is string => typeof l === 'string').slice(0, 12).map(l => l.replace(/["\n\r]/g, ' ').slice(0, 40)) : []
   await join($, opened.link)
-  if (again) { await keepButton($); return { text: 'The board is open.' } }
-  const text = promptFor(task, $.plugin.root, looks)
+  if (again) await keepButton($)
+  if (again && (!deep || hello?.deep === true)) return { text: deep ? 'The board is open, in perspective.' : 'The board is open.' }
+  const text = again ? TURN($.plugin.root) : promptFor(task, $.plugin.root, looks, deep), typed = deep ? '/diorama-3d' : '/diorama'
   try {
-    await $.prompt.submit({ text, asUser: true, consent: task ? `Typed /diorama ${task}`.slice(0, 4000) : 'Typed /diorama' })
+    await $.prompt.submit({ text, asUser: true, consent: `Typed ${typed} ${task}`.trim().slice(0, 4000) })
   } catch {
     // A command that was not typed (a script ran it) may only ask once it has returned.
     $.clock.after(50, () => { void $.prompt.submit({ text, asUser: true }).catch(() => undefined) })
   }
+  if (again) return { text: 'Diorama is open. Claude is drawing the board in perspective.' }
   return { text: task ? 'Diorama is open. Claude is drawing the plan.' : 'Diorama is open. Claude is drawing the work so far.' }
+}
+
+async function typed($: Engine, args: unknown, deep: boolean): Promise<{ text: string }> {
+  const said = String(args ?? '').trim()
+  if (said !== 'install') return begin($, said, deep)
+  $.ui.status('Diorama: setting up the window…')
+  try {
+    const r = await launcher($, 'install')
+    if (r.exitCode !== 0) return { text: `The window could not be set up.\n\n${(r.stderr || r.stdout).trim().slice(-500)}` }
+  } catch (err) {
+    return { text: /ENOENT|not found/i.test(String(err)) ? PROBLEMS['no-node'] : `The window could not be set up: ${String(err).slice(0, 300)}` }
+  } finally { $.ui.status(undefined) }
+  if (my.waiting === undefined) return { text: 'Diorama is ready. Type `/diorama` and what you want to do.' }
+  const { task, deep: was } = my.waiting
+  my.waiting = undefined
+  return begin($, task, was)
 }
 
 export const register: Register = on => {
@@ -186,6 +210,7 @@ export const register: Register = on => {
     const r = await next(e)
     my.session = await $.session.id()
     await $.command.register({ name: 'diorama', description: 'Show the work as a living board: /diorama <task> plans it first, /diorama shows what is happening now' })
+    await $.command.register({ name: 'diorama-3d', description: 'The same board in perspective: /diorama-3d <task> plans it first, /diorama-3d turns the board you have' })
     // A session that already had a board, resumed: it joins again by itself, if the window is open.
     const link = await readLink($)
     const hello = link && (await ask($, link, `/v1/hello?session=${encodeURIComponent(my.session)}`, undefined, 800))
@@ -193,21 +218,8 @@ export const register: Register = on => {
     return r
   })
 
-  on('command.run', { command: 'diorama' }, async ($, e) => {
-    const said = String(e.args ?? '').trim()
-    if (said !== 'install') return begin($, said)
-    $.ui.status('Diorama: setting up the window…')
-    try {
-      const r = await launcher($, 'install')
-      if (r.exitCode !== 0) return { text: `The window could not be set up.\n\n${(r.stderr || r.stdout).trim().slice(-500)}` }
-    } catch (err) {
-      return { text: /ENOENT|not found/i.test(String(err)) ? PROBLEMS['no-node'] : `The window could not be set up: ${String(err).slice(0, 300)}` }
-    } finally { $.ui.status(undefined) }
-    if (my.waiting === undefined) return { text: 'Diorama is ready. Type `/diorama` and what you want to do.' }
-    const task = my.waiting
-    my.waiting = undefined
-    return begin($, task)
-  })
+  on('command.run', { command: 'diorama' }, ($, e) => typed($, e.args, false))
+  on('command.run', { command: 'diorama-3d' }, ($, e) => typed($, e.args, true))
 
   on('tool.run', { tool: /^mcp__diorama__/ }, async ($, e) => {
     const { tool, tool_use_id: _id, agentId, ...rest } = e as unknown as Record<string, unknown> & { tool: string; agentId?: string }
@@ -236,8 +248,19 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey || e.props.view.agentId !== undefined || !(await read($, hasBoard))) return next(e)
+    // Only where there is no line under the message box to stand in.
+    if (my.under.has(e.surface)) return next(e)
     const { Box, Button } = $.ui.resolve(e)
-    return <Box><Button key="open-board" label={(await read($, isOpening)) ? 'Opening Diorama…' : 'Open Diorama board'} onPress={() => reopen($)} /></Box>
+    return <Box><Button key="open-board" plain dimColor label={(await read($, isOpening)) ? 'Opening Diorama…' : 'Open Diorama'} onPress={() => reopen($)} /></Box>
+  })
+  // A few quiet words under the message box, after what the app writes there itself.
+  on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
+    // The terminal's own line stays as it is: a button there could not be reached with the keys.
+    if (e.surface === 'terminal') return next(e)
+    if (!my.under.has(e.surface)) { my.under.add(e.surface); $.ui.invalidate('ui.render') }
+    if (!(await read($, hasBoard))) return next(e)
+    const { Box, Button, Text } = $.ui.resolve(e), label = (await read($, isOpening)) ? 'Opening Diorama…' : 'Open Diorama'
+    return <Box gap={1}>{await next(e)}<Button key="open-board" plain label={label} onPress={() => reopen($)}><Box key="open-words"><Text dimColor size="footnote" hover={{ underline: true }}>{label}</Text></Box></Button></Box>
   })
   on('prompt.submit', async ($, e, next) => {
     if (my.on && my.link) keep(await ask($, my.link, '/v1/events', { session: my.session, events: [] }, 800))

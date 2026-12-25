@@ -8,6 +8,8 @@ import { start } from './drive.mjs'
 import { board, scenes } from '../examples/src/microservices.mjs'
 import * as journal from '../examples/src/journal.mjs'
 import * as island from '../examples/src/island.mjs'
+import * as paper from '../examples/src/paper.mjs'
+import * as europe from '../examples/src/europe.mjs'
 
 async function linked(o) {
   const s = await start(o)
@@ -61,15 +63,98 @@ const parts = {
   },
   journal: s => whole(s, journal),
   island: s => whole(s, island),
+  /** Drawings standing on a tilted map, and a step moved by hand there. */
+  async tilted(s) {
+    await whole(s, europe)
+    let r = await s.call('board', { nodes: [{ id: 'bad', remove: true }, { id: 'worse', at: { col: europe.board.nodes[9].at.col + 0.2, row: europe.board.nodes[9].at.row + 0.2 }, title: 'Too close to Rome', picture: null }] })
+    assert.match(r.text, /rome, worse: The title of one covers/)
+    await s.call('board', { nodes: [{ id: 'worse', remove: true }] }); await s.page.click('button:has-text("See everything")'); await s.wait(1300)
+    await s.page.click('button:has-text("Arrange")')
+    const foot = () => s.page.evaluate(() => { const r = document.querySelector('[data-node="rome"] .plate').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } }), p = await foot()
+    await s.page.mouse.move(p.x, p.y); await s.page.mouse.down(); await s.page.mouse.move(p.x - 60, p.y + 10, { steps: 4 }); await s.page.mouse.move(p.x - 130, p.y + 30, { steps: 4 }); await s.wait(80); await s.shot('tilted-drag'); await s.page.mouse.up()
+    await s.until(async () => { const z = await foot(); return z.x < p.x - 60 && Math.hypot(z.x - p.x + 130, z.y - p.y - 30) < 70 }, 'the step stands near where it was put')
+    // The floor has no edge: it covers the window from corner to corner, however far one goes.
+    const covers = () => s.page.evaluate(() => { const r = document.querySelector('.endless rect:last-child').getBoundingClientRect(); return r.left < 0 && r.top < 0 && r.right > innerWidth && r.bottom > innerHeight })
+    assert.ok(await covers()); assert.equal(await s.page.locator('.ground.fading').count(), 1)
+    await s.page.mouse.move(700, 450); for (let i = 0; i < 12; i++) await s.page.mouse.wheel(0, 300)
+    await s.wait(500); assert.ok(await covers(), 'the floor reaches past the window when seen from far away'); await s.shot('tilted-far')
+    r = await s.call('board', { look: { floor: { pattern: 'marble' } } }); assert.match(r.text, /look\.floor: Write it as/)
+    await s.call('board', { look: { floor: { pattern: 'dots', color: '#2B6289' } } }); assert.equal(await s.page.locator('.endless circle').count(), 16)
+    await s.call('board', { look: { floor: null } }); assert.equal(await s.page.locator('.endless').count(), 0)
+    const seenAs = async () => (await (await fetch(`${s.base}/v1/hello?session=s1`, { headers: s.headers })).json())
+    assert.deepEqual(await seenAs(), { version: 1, board: true, deep: true })
+    // The angle can be taken away again.
+    r = await s.call('board', { look: { tilt: false, ground: null }, nodes: europe.board.nodes.map((n, i) => ({ id: n.id, at: { col: i, row: i % 2 } })) }); assert.equal(await s.page.locator('.world.tilted').count(), 0); assert.equal((await seenAs()).deep, false)
+  },
+  /** Another journey: the old map fades and slides out, the new one fades and slides in, and nothing spins. */
+  async pages(s) {
+    const { lap } = { lap: ['a', 'b', 'c', 'd'].map(id => ({ id, title: 'Lap ' + id, state: 'planned' })) }
+    await s.call('board', { title: 'Two', journeys: [{ id: 'one', title: 'One' }, { id: 'two', title: 'Two' }], nodes: [{ id: 'x', title: 'Start', journey: 'one' }, { id: 'y', title: 'Middle', journey: 'one' }, ...lap.map(n => ({ ...n, journey: 'two' }))], edges: [{ from: 'x', to: 'y' }], loops: [{ id: 'l', title: 'Laps', steps: ['a', 'b', 'c', 'd'] }] })
+    await s.page.waitForSelector('.journeys'); await s.wait(600)
+    /** Presses the key and writes down every frame of the change. */
+    const go = key => s.page.evaluate(key => new Promise(done => {
+      const seen = [], began = performance.now(), of = q => { const e = document.querySelector(q); if (!e) return null; const c = getComputedStyle(e), m = new DOMMatrix(c.transform), moved = [...e.querySelectorAll('.world')].map(w => getComputedStyle(w)); return { x: parseFloat(moved[0].translate) || 0, spin: m.b || moved.some(w => w.rotate !== 'none' || new DOMMatrix(w.transform).b) ? 1 : 0, k: m.a, still: m.e === 0, o: Number(c.opacity) } }
+      const look = () => { seen.push({ in: of('.turned'), out: of('.leaving') }); if (performance.now() - began < 900) requestAnimationFrame(look); else done(seen) }
+      dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: true, bubbles: true })); requestAnimationFrame(look)
+    }), key)
+    const check = (seen, way) => {
+      const come = seen.map(f => f.in).filter(Boolean), gone = seen.map(f => f.out).filter(Boolean)
+      assert.ok(come.length > 5 && gone.length > 3, `both maps are seen: ${come.length} ${gone.length}`)
+      assert.ok([...come, ...gone].every(f => !f.spin && f.still), 'nothing turns round, and the view itself stays')
+      assert.ok(come.some(f => f.o < 0.9 && f.x * way > 1), 'the new one fades and slides in'); assert.ok(gone.some(f => f.o < 0.9 && f.x * way < -1), 'the old one fades and slides out')
+      assert.deepEqual([come.at(-1).x, come.at(-1).o, seen.at(-1).out], [0, 1, null])
+    }
+    check(await go('ArrowRight'), 1); check(await go('ArrowLeft'), -1)
+    // Pressed again and again, only one old map is ever there.
+    for (let i = 0; i < 6; i++) await s.page.keyboard.press(i % 2 ? 'Shift+ArrowLeft' : 'Shift+ArrowRight')
+    assert.ok(await s.page.locator('.leaving').count() <= 1); await s.wait(600); assert.equal(await s.page.locator('.stagehost').count(), 1)
+    // Another way, when the user asks for it.
+    await s.call('board', { look: { turn: 'zoom' } }); const near = (await go('ArrowRight')).map(f => f.in).filter(Boolean); assert.ok(near.every(f => f.x === 0) && near.some(f => f.k < 0.999))
+    await s.call('board', { look: { turn: 'none' } }); const still = await go('ArrowLeft'); assert.ok(still.every(f => !f.out && (!f.in || f.in.o === 1)))
+  },
+  /** A flat board is turned by its look alone, and keeps all of its steps. */
+  async turned(s) {
+    const seenAs = async () => (await (await fetch(`${s.base}/v1/hello?session=s1`, { headers: s.headers })).json())
+    let r = await whole(s, island); assert.equal((await seenAs()).deep, false); const steps = await s.page.locator('.node').count()
+    r = await s.call('board', { look: { tilt: true, ground: null, backdrop: [{ kind: 'sky', colors: ['#1C6E7C', '#2A8C95'] }], floor: { pattern: 'waves', line: '#6FB7BD' } } })
+    await s.wait(900); await s.shot('turned'); assert.equal(await s.page.locator('.world.tilted .node').count(), steps); assert.equal((await seenAs()).deep, true); assert.match(r.text, /acts, tickets: The title of one covers/)
+    await s.call('board', { look: { tilt: false, floor: null } }); assert.equal(await s.page.locator('.world.tilted').count(), 0)
+  },
+  /** Blocks on a tilted floor: pressed, moved by hand, warned about, and seen from far away. */
+  async blocks(s) {
+    await whole(s, paper)
+    await s.call('board', { nodes: [{ id: 'bad', remove: true }, { id: 'worse', remove: true }] }); await s.wait(500)
+    let r = await s.call('board', { edges: [{ from: 'compare', to: 'open', label: 'every single one is equal' }] })
+    assert.match(r.text, /There is no room for "every single one is equal"/)
+    const middle = id => s.page.evaluate(i => { const r = document.querySelector(`[data-node="${i}"] .top`).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } }, id)
+    let p = await middle('rest')
+    await s.page.mouse.click(p.x, p.y); await s.page.waitForSelector('.inspector h2:has-text("Leave the old be")'); await s.page.click('.inspector .close')
+    await s.page.click('button:has-text("See everything")'); await s.wait(1300)
+    await s.page.click('button:has-text("Arrange")')
+    // One row further back on the floor is up and to the right on the screen.
+    p = await middle('rest'); const q = await middle('open'), row = 216 / 244, by = { x: (q.x - p.x) * -row, y: (q.y - p.y) * row }
+    await s.page.mouse.move(p.x, p.y); await s.page.mouse.down(); await s.page.mouse.move(p.x + by.x / 2, p.y + by.y / 2, { steps: 4 }); await s.page.mouse.move(p.x + by.x, p.y + by.y, { steps: 4 }); await s.wait(100); await s.shot('blocks-drag'); await s.page.mouse.up()
+    await s.until(async () => { const z = await middle('rest'); return Math.hypot(z.x - p.x - by.x, z.y - p.y - by.y) < 8 }, 'the block stands where it was put')
+    await s.page.click('button:has-text("Finish"), .arranging .button')
+    await s.call('board', { journeys: [{ id: 'main', title: 'The move' }, { id: 'later', title: 'Afterwards' }], nodes: paper.board.nodes.map(n => ({ id: n.id, journey: 'main' })) })
+    r = await s.call('board', { journey: 'later', nodes: ['Ask what was missed', 'Write it down', 'Tell the others', 'Rest'].map((title, i) => ({ id: `l${i}`, title, track: 'new' })), edges: [0, 1, 2].map(i => ({ from: `l${i}`, to: `l${i + 1}` })) })
+    assert.doesNotMatch(r.text, /runs through|covers the|cut off/, r.text)
+    await s.call('window', { asked: true, view: 'atlas' }); await s.page.waitForSelector('.atlas'); await s.wait(500); await s.shot('blocks-atlas')
+    // Rounder on request: only the corners change, and every title still fits.
+    for (const corner of [0, 28]) { r = await s.call('board', { look: { corner } }); assert.doesNotMatch(r.text, /cut off|runs through|covers the/, `corner ${corner}: ${r.text}`) }
+    // The same plan with a ring in it.
+    r = await s.call('board', { title: 'Round', fresh: true, look: { node: 'block', edge: 'curve' }, nodes: ['Plan it', 'Build', 'Test', 'Repair', 'Ship it'].map((title, i) => ({ id: `r${i}`, title, state: i ? 'planned' : 'done' })), edges: [{ from: 'r0', to: 'r1' }, { from: 'r2', to: 'r4' }], loops: [{ id: 'hold', title: 'Make it hold', steps: ['r1', 'r2', 'r3'], until: 'all the tests pass', past: [{ at: '2026-12-21T17:00', score: '7 of 10' }] }] })
+    assert.doesNotMatch(r.text, /lies over|runs through|same place/, r.text)
+  },
   /** Plans that are hard to draw, in each style of line: every title and picture stays clear. */
   async room(s) {
     const pic = '<svg viewBox="0 0 138 100"><path d="M10 100V20H128V100Z" fill="#8a7"/></svg>'
     const nodes = Array.from({ length: 9 }, (_, i) => ({ id: `n${i}`, title: ['Ask the whole town first', 'Paint', 'Build a very long wooden bridge'][i % 3], picture: pic, at: { col: i % 3, row: Math.floor(i / 3) } }))
     const edges = [[0, 1], [0, 2], [0, 4], [0, 8], [1, 5], [3, 5], [3, 1], [6, 2], [6, 7], [4, 7], [2, 8], [7, 5]].map(([a, b]) => ({ from: `n${a}`, to: `n${b}` }))
-    for (const [node, edge] of [['station', 'trail'], ['card', 'curve'], ['station', 'transit']]) {
-      const r = await s.call('board', { title: 'Room', look: { node, edge }, nodes, edges })
+    for (const [node, edge, tilt = false] of [['station', 'trail'], ['card', 'curve'], ['station', 'transit'], ['block', 'curve'], ['card', 'trail', true]]) {
+      const r = await s.call('board', { title: 'Room', look: { node, edge, tilt }, nodes, edges })
       assert.doesNotMatch(r.text, /runs through|covers the/, `${edge}: ${r.text}`)
-      await s.wait(300); await s.shot(`room-${edge}`)
+      await s.wait(300); await s.shot(`room-${node === 'block' ? node : edge}${tilt ? '-tilt' : ''}`)
       if (edge === 'transit') continue
       const plain = await s.call('board', { look: { node, edge }, nodes: nodes.map(n => ({ id: n.id, picture: null })), edges })
       assert.doesNotMatch(plain.text, /runs through|covers the/, `plain ${edge}: ${plain.text}`)
@@ -123,7 +208,7 @@ const parts = {
     await say({ node: 'ask', state: 'done' }); await s.wait(2100); await say({ node: 'draw', state: 'working' }); await s.wait(2100); await say({ node: 'draw', state: 'done' }); await say({ node: 'build', state: 'working', now: 'Sawing' })
     await s.page.mouse.move(720, 220); await s.page.waitForSelector('.news')
     await s.until(async () => /3 steps have news/.test(await text('.news')), 'three steps with news'); assert.equal(await s.page.locator('.node.fresh').count(), 3); await s.wait(1200); await s.shot('back-news')
-    await s.page.click('.news .button'); await s.page.waitForSelector('.replay'); await s.wait(300)
+    await s.page.click('.news .button'); await s.page.waitForSelector('.replay'); await s.wait(60)
     assert.equal(await s.page.locator('.node[data-state=done]').count(), 0, 'begins before the news')
     await s.wait(2300); await s.shot('back-replay')
     await s.until(async () => /2 of 5 done/.test(await text('.replay')), 'the end of the replay')
@@ -397,4 +482,8 @@ if (which) {
   try { await parts[which](s); if (s.errors.length) throw new Error(`the window reported: ${s.errors.join(' | ')}`); console.log(`pass ${which} ${((Date.now() - t) / 1000).toFixed(1)}s`) }
   catch (e) { process.exitCode = 1; console.log(`FAIL ${which}: ${String(e.stack ?? e).slice(0, 900)}`); await s.shot(`fail-${which}`).catch(() => {}) }
   finally { await s.close().catch(() => {}) }
-} else await Promise.all(Object.keys(parts).map(k => new Promise(done => spawn(process.execPath, ['e2e/live.mjs', k], { stdio: 'inherit' }).on('exit', c => { if (c) process.exitCode = 1; done() }))))
+} else {
+  // Eight windows at a time: more would make the computer too busy for the tests to see what is short.
+  const left = Object.keys(parts), next = async () => { for (let k; (k = left.pop());) await new Promise(done => spawn(process.execPath, ['e2e/live.mjs', k], { stdio: 'inherit' }).on('exit', c => { if (c) process.exitCode = 1; done() })) }
+  await Promise.all(Array.from({ length: 8 }, next))
+}

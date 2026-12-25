@@ -6,7 +6,7 @@ import { beatsOf, boardAt, newsSince } from '../shared/history'
 import { notesAt, pagesOf, stateOf, storyOf } from '../shared/journeys'
 import { progressOf } from '../shared/model'
 import { FONTS, STATES, type Board, type DrawJob, type Look, type Snapshot, type StageCommand, type ViewId } from '../shared/types'
-import { act, api, isCheck } from './bridge'
+import { act, api, calm, isCheck } from './bridge'
 import { Camera, type Inset } from './camera'
 import { Backdrop } from './looks/Backdrop'
 import { Sealed } from './scenes/Others'
@@ -24,7 +24,7 @@ import { Inspector, Margin, Progress, Shelf, Strip, type StripItem } from './ui/
 import { useSounds } from './ui/sounds'
 import { useVoice } from './ui/voice'
 import { AgentsView, TimelineView, useNow } from './views/Lists'
-import { MiniMap, World, boxOf, frameOf, placesOf, ringBox } from './views/World'
+import { MiniMap, World, boxOf, frameOf, mapAbove, placesOf, reachOf, ringBox } from './views/World'
 import { CalendarView, LoopPanel, RoundRow } from './ui/Loops'
 import { countOf, hasDates } from '../shared/loops'
 
@@ -110,7 +110,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
     const b = boardRef.current; if (!b) return
     const at = placesOf(b), p = ids.map(i => at.get(i)).filter(q => !!q)
     if (!p.length) return
-    const box = boxOf(p)
+    const box = boxOf(p, b)
     void cam.fly(cam.frame({ x: box.x - 130, y: box.y - 100, w: box.w + 260, h: box.h + 200 }, where, maxK))
     cam.touched = true
   }, [cam])
@@ -119,8 +119,8 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
   const reveal = useCallback((id: string) => {
     const b = boardRef.current, p = b && placesOf(b).get(id); if (!p) return
     const k = Math.max(0.8, cam.view.k), right = innerWidth < 980 ? 0 : 400
-    const s = { x: (p.x - cam.view.x) * k + cam.width / 2, y: (p.y - cam.view.y) * k + cam.height / 2 }, half = 104 * k
-    const to = { x: Math.max(24 + half, Math.min(cam.width - right - 24 - half, s.x)), y: Math.max(roomRef.current.top - 14 + 44 * k, Math.min(cam.height - 40 - 110 * k, s.y)) }
+    const s = { x: (p.x - cam.view.x) * k + cam.width / 2, y: (p.y - cam.view.y) * k + cam.height / 2 }, r = reachOf(b), half = r.side * k
+    const to = { x: Math.max(24 + half, Math.min(cam.width - right - 24 - half, s.x)), y: Math.max(roomRef.current.top - 14 + r.up * k, Math.min(cam.height - 40 - r.down * k, s.y)) }
     if (k === cam.view.k && Math.hypot(to.x - s.x, to.y - s.y) < 2) return
     void cam.fly({ k, x: cam.view.x + (s.x - to.x) / k, y: cam.view.y + (s.y - to.y) / k }, 0.45)
     cam.touched = true
@@ -130,7 +130,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
 
   // A board that opens, or whose plan grows before anyone touched the camera, is shown whole.
   useEffect(() => { setStack(only?.scene ? [{ scene: only.scene }] : []); setSelected(undefined); setStop(0); setIndex(0); setReplay(undefined); setArranging(false); setSince(undefined); setViewing(undefined); stops.current.clear(); if (only?.stop === undefined) requestAnimationFrame(() => fit(true)) }, [whole?.id])
-  useEffect(() => { if (!cam.touched && !presenting) fit(!board?.nodes.length || isCheck) }, [board?.nodes.length, board?.loops?.length, size.w, size.h, room.left, room.right, room.bottom])
+  useEffect(() => { if (!cam.touched && !presenting) fit(!board?.nodes.length || isCheck) }, [board?.nodes.length, board?.loops?.length, board?.look.node, board?.look.tilt, size.w, size.h, room.left, room.right, room.bottom])
   useEffect(() => { const f = () => setSize({ w: innerWidth, h: innerHeight }); addEventListener('resize', f); return () => removeEventListener('resize', f) }, [])
 
   /** The stop each journey was left at. */
@@ -168,12 +168,23 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
   // Turning to another journey. What should happen there waits until its page is drawn.
   const live = useRef({ goStop, presenting })
   live.current = { goStop, presenting }
-  const turned = useRef<{ board?: string | undefined; id?: string | undefined; way: number; then?: (() => void) | undefined }>({ way: 0 })
+  const turned = useRef<{ board?: string | undefined; id?: string | undefined; way: number; /** The page is being changed right now. */ out?: boolean; then?: (() => void) | undefined }>({ way: 0 })
+  /** The map that goes leaves its picture behind for a moment, so that the two can pass each other. */
+  const leave = useCallback((el: HTMLElement) => {
+    const { out, way } = turned.current, app = el.parentElement
+    app?.querySelectorAll(':scope > .leaving').forEach(x => x.remove())
+    if (!out || !app || calm() || app.dataset.turn === 'none') return
+    const ghost = el.cloneNode(true) as HTMLElement
+    for (const x of ghost.querySelectorAll('[data-node], [data-target], [data-from]')) for (const k of ['data-node', 'data-target', 'data-from', 'data-to']) x.removeAttribute(k)
+    ghost.classList.remove('turned'); ghost.classList.add('leaving'); ghost.inert = true; ghost.style.setProperty('--from', String(way))
+    ghost.addEventListener('animationend', e => { if (e.target === ghost) ghost.remove() })
+    el.after(ghost)
+  }, [])
   const turn = (id: string | undefined, then?: () => void) => {
     const to = pages.findIndex(p => p.id === id)
     if (to < 0 || to === at) return then?.()
     setReplay(undefined)
-    turned.current.way = to > at ? 1 : -1; turned.current.then = then
+    turned.current.way = to > at ? 1 : -1; turned.current.out = true; turned.current.then = then
     if (!then) { setPlaying(false); setFollow(false) }
     setStack([]); setByStop(false); setPicked(undefined); setSelected(undefined); setHighlight([])
     cam.touched = true
@@ -182,7 +193,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
   useEffect(() => {
     const was = turned.current, same = was.board === whole?.id
     if (same && was.id === page?.id) return
-    was.board = whole?.id; was.id = page?.id
+    was.board = whole?.id; was.id = page?.id; was.out = false
     if (!same) { was.way = 0; return }
     const then = was.then, left = stops.current.get(page?.id ?? '') ?? 0
     was.then = undefined
@@ -324,9 +335,9 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
 
   return (
     <Words.Provider value={t}>
-      <div className={`app ${full && presenting && idle ? 'idle' : ''} ${narrow ? 'narrow' : ''}`} style={varsOf(look)} data-view={view} data-pages={hasPages} data-arranging={arranging} data-inside={!!scene} data-caption={!!caption?.title} data-look={look.node} data-face={look.type.display}>
+      <div className={`app ${full && presenting && idle ? 'idle' : ''} ${narrow ? 'narrow' : ''}`} style={varsOf(look)} data-view={view} data-pages={hasPages} data-arranging={arranging} data-map-above={mapAbove(board) || undefined} data-inside={!!scene} data-caption={!!caption?.title} data-look={look.node} data-turn={look.turn ?? 'slide'} data-face={look.type.display}>
         <Backdrop layers={look.backdrop} cam={cam} progress={progress} />
-        {(view === 'overview' || presenting) && <World key={page?.id} from={turned.current.way} board={shown} fresh={fresh} doubts={doubts} {...(arranging ? { onPlace: (id: string, to: { col: number; row: number }) => act({ type: 'edit', edit: { do: 'place', node: id, at: to } }), onNoRoom: () => setToast({ text: t.noRoom, n: Date.now() }) } : {})} cam={cam} selected={selected} onLoop={id => { const i = presenting ? story.findIndex(s => s.loop === id) : -1; if (i >= 0) goStop(i); else if (!presenting) selectLoop(id) }} highlight={presenting && !scene && lightOf(board, current).length ? lightOf(board, current) : highlight} fade={!!scene} onSelect={id => { if (presenting) { const i = story.findIndex(s => s.node === id); if (i >= 0) goStop(i) } else select(id) }} onOpen={(id, from) => { const n = board.nodes.find(x => x.id === id); if (n?.scene) open({ scene: n.scene, from }) }} />}
+        {(view === 'overview' || presenting) && <World key={page?.id} from={turned.current.way} onLeave={leave} board={shown} fresh={fresh} doubts={doubts} {...(arranging ? { onPlace: (id: string, to: { col: number; row: number }) => act({ type: 'edit', edit: { do: 'place', node: id, at: to } }), onNoRoom: () => setToast({ text: t.noRoom, n: Date.now() }) } : {})} cam={cam} selected={selected} onLoop={id => { const i = presenting ? story.findIndex(s => s.loop === id) : -1; if (i >= 0) goStop(i); else if (!presenting) selectLoop(id) }} highlight={presenting && !scene && lightOf(board, current).length ? lightOf(board, current) : highlight} fade={!!scene} onSelect={id => { if (presenting) { const i = story.findIndex(s => s.node === id); if (i >= 0) goStop(i) } else select(id) }} onOpen={(id, from) => { const n = board.nodes.find(x => x.id === id); if (n?.scene) open({ scene: n.scene, from }) }} />}
         {view === 'timeline' && <TimelineView board={board} onSelect={select} />}
         {view === 'atlas' && <Atlas pages={pages} current={page?.id} onGo={id => { if (id === page?.id) change('overview'); else { turn(id, () => undefined); setView('overview') } }} />}
         {view === 'calendar' && <CalendarView board={whole} now={Date.now()} onSelect={select} onLoop={selectLoop} />}

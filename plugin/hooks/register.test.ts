@@ -4,7 +4,7 @@ import { register } from './register'
 import { agentFrom, nowFrom } from './words'
 
 const LINK = { version: 1, port: 4711, token: 'a'.repeat(43) }
-interface Options { looks?: string[]; remind?: string; open?: boolean; board?: boolean; launch?: number; lines?: string; reply?: object }
+interface Options { looks?: string[]; remind?: string; open?: boolean; board?: boolean; deep?: boolean; launch?: number; lines?: string; reply?: object }
 
 /** The world beneath the mod: the window's file and server, and the engine's answers. */
 function world(on: On, o: Options = {}) {
@@ -37,7 +37,7 @@ function world(on: On, o: Options = {}) {
     if (!isOpen) throw new Error('refused')
     const { pathname } = new URL(e.url)
     const ok = (v: unknown) => ({ value: { status: 200, ok: true, headers: {}, text: typeof v === 'string' ? v : JSON.stringify(v) } })
-    if (pathname === '/v1/hello') return ok({ version: 1, board: o.board ?? false })
+    if (pathname === '/v1/hello') return ok({ version: 1, board: o.board ?? false, deep: o.deep ?? false })
     if (pathname === '/v1/listen') { if (o.lines) { const l = o.lines; o.lines = undefined as never; return ok(l) } await clock.sleep(1e9); return ok('') }
     seen.posts.push({ path: pathname, body: JSON.parse(String(e.init?.body ?? 'null')), headers: e.init?.headers })
     if (pathname === '/v1/events' && o.remind) { const remind = o.remind; o.remind = undefined as never; return ok({ remind }) }
@@ -47,6 +47,7 @@ function world(on: On, o: Options = {}) {
   return { seen, clock, close: () => { isOpen = false } }
 }
 const band = ($: any, surface = 'desktop') => $.ui.mount({ plugin: 'diorama', component: 'AbovePrompt', requestId: 'band', surface, props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 80, scroll: { offset: 0, bodyRows: 12 }, view: {} } })
+const hint = ($: any, surface = 'desktop') => $.ui.mount({ plugin: 'diorama', component: 'PromptHint', requestId: 'hint', surface, props: { isDraft: false, isWorking: false, hint: '? for shortcuts' } })
 const start = ($: any) => $.session.start({ cwd: 'C:/p', surface: 'desktop', isInteractive: true })
 const events = (seen: any) => seen.posts.filter((p: any) => p.path === '/v1/events').flatMap((p: any) => p.body.events)
 
@@ -80,6 +81,40 @@ test('/diorama during work does not stop it, and a second one only brings the wi
   await clock.advance(100)
   expect(seen.prompts[0].text).toContain('Do not stop the work')
   expect(seen.posts[0]!.body.fresh).toBe(false)
+})
+
+test('/diorama draws flat; /diorama-3d draws in perspective', async ($, on) => {
+  const { seen, clock } = world(on, { open: true })
+  await start($)
+  await $.command.run({ command: 'diorama', args: 'Plan a trip' } as any); await clock.advance(100)
+  await $.command.run({ command: 'diorama-3d', args: 'Plan a trip' } as any); await clock.advance(100)
+  expect(seen.prompts[0].text).toContain('Draw the map flat'); expect(seen.prompts[0].text).not.toContain('Seen at an angle')
+  expect(seen.prompts[1].text).toContain('The task: Plan a trip'); expect(seen.prompts[1].text).toContain('Seen at an angle'); expect(seen.prompts[1].text).not.toContain('Draw the map flat')
+  expect(seen.prompts[1].text).toContain('Do not start the work before I approve')
+  expect(seen.posts.filter(p => p.path === '/v1/open').at(-1)!.body.title).toBe('Plan a trip')
+})
+
+test('/diorama-3d alone turns the board there is, and only once', async ($, on) => {
+  const o: Options = { open: true, board: true }
+  const { seen, clock } = world(on, o)
+  await start($)
+  expect((await $.command.run({ command: 'diorama', args: '' } as any)).text).toBe('The board is open.')
+  expect((await $.command.run({ command: 'diorama-3d', args: '' } as any)).text).toContain('in perspective')
+  await clock.advance(100)
+  expect(seen.prompts.length).toBe(1); expect(seen.prompts[0].text).toContain('Keep every step')
+  expect(seen.posts.filter(p => p.path === '/v1/open').every(p => p.body.fresh === false)).toBe(true)
+  o.deep = true
+  await $.command.run({ command: 'diorama-3d', args: '' } as any); await clock.advance(100)
+  expect(seen.prompts.length).toBe(1)
+})
+
+test('a wish for perspective is kept while the window is set up', async ($, on) => {
+  const { seen, clock } = world(on, { launch: 3 })
+  await start($)
+  await $.command.run({ command: 'diorama-3d', args: 'Plan the trip' } as any)
+  const second = $.command.run({ command: 'diorama', args: 'install' } as any)
+  await clock.advance(1000); await second; await clock.advance(100)
+  expect(seen.prompts[0].text).toContain('Seen at an angle')
 })
 
 test('nothing is downloaded before the user says so; then the first wish goes ahead by itself', async ($, on) => {
@@ -144,9 +179,41 @@ test('the chat has no button until there is a board, then one on every surface',
   await $.tool.run({ tool: 'mcp__diorama__board', tool_use_id: 'u', title: 'Bakery' } as any)
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile']) {
     ui = await band($, surface)
-    expect((await ui.find({ type: 'Button' }))?.text).toContain('Open Diorama board')
+    expect((await ui.find({ type: 'Button' }))?.text).toContain('Open Diorama')
     await ui.unmount()
   }
+})
+
+test('where the app has a line under the message box, the button is there and only there', async ($, on) => {
+  world(on, { open: true })
+  await start($)
+  let line = await hint($)
+  expect(await line.find({ type: 'Button' })).toBeFalsy()
+  await line.unmount()
+  await $.command.run({ command: 'diorama', args: '' } as any)
+  await $.tool.run({ tool: 'mcp__diorama__board', tool_use_id: 'u', title: 'Bakery' } as any)
+  for (const surface of ['desktop', 'mobile']) {
+    line = await hint($, surface)
+    expect((await line.find({ type: 'Button' }))?.text).toContain('Open Diorama')
+    const above = await band($, surface)
+    expect(await above.find({ type: 'Button' })).toBeFalsy()
+    await above.unmount(); await line.unmount()
+  }
+  // The terminal reaches a button only above the box, and VS Code has no such line.
+  line = await hint($, 'terminal'); expect(await line.find({ type: 'Button' })).toBeFalsy(); await line.unmount()
+  for (const surface of ['terminal', 'vscode']) { const above = await band($, surface); expect(await above.find({ type: 'Button' })).toBeTruthy(); await above.unmount() }
+})
+
+test('the quiet button opens the window too', async ($, on) => {
+  const { seen, clock, close } = world(on, { open: true, board: true })
+  await start($)
+  const line = await hint($)
+  close()
+  const pressed = line.press({ key: 'open-board' })
+  await clock.advance(1000); await pressed
+  expect(seen.runs.length).toBe(1)
+  expect(seen.posts.at(-1)).toMatchObject({ path: '/v1/open', body: { session: 's1', fresh: false } })
+  await line.unmount()
 })
 
 test('the button opens a closed window with the same board; Claude hears of it with the next message, not before', async ($, on) => {
@@ -162,7 +229,7 @@ test('the button opens a closed window with the same board; Claude hears of it w
   expect(seen.runs.length).toBe(1)
   expect(seen.posts.at(-1)).toMatchObject({ path: '/v1/open', body: { session: 's1', fresh: false } })
   expect(seen.prompts).toEqual([])
-  expect((await ui.find({ type: 'Button' }))?.text).toContain('Open Diorama board')
+  expect((await ui.find({ type: 'Button' }))?.text).toContain('Open Diorama')
   await ui.unmount()
   await $.prompt.submit({ text: 'go on' } as any); await $.prompt.submit({ text: 'and on' } as any)
   expect(seen.prompts[0].context.join()).toContain('opened the Diorama window again')
@@ -203,7 +270,7 @@ test('a button that cannot open the window says why, and can be pressed again', 
   await clock.advance(1000)
   await pressed
   expect(seen.toasts[0]).toContain('/diorama install')
-  expect((await ui.find({ type: 'Button' }))?.text).toContain('Open Diorama board')
+  expect((await ui.find({ type: 'Button' }))?.text).toContain('Open Diorama')
   await ui.unmount()
 })
 

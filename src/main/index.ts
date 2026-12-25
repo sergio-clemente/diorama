@@ -2,6 +2,7 @@ import { BrowserWindow, app, dialog, ipcMain, net, powerMonitor, protocol, shell
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { isTilted } from '../shared/layout'
 import { DEFAULT_LOOK, addResults, applyBoard, applyEvent, applyScene, applyUpdate, isUrgent, newBoard, newId, slug, wordsFor, type SessionEvent } from '../shared/model'
 import { QUIET, doubtsOf, wordsForDoubts } from '../shared/doubts'
 import { applyEdit, type Edited } from '../shared/edit'
@@ -438,7 +439,7 @@ const handlers = {
     save(b)
     return reminder(b.id)
   },
-  knows: (session: string): boolean => !!boardFor(session),
+  knows: (session: string) => { const b = boardFor(session); return { board: !!b, deep: !!b && isTilted(b) } },
   listening(session: string): void {
     const b = boardFor(session)
     if (b && !b.live) save({ ...b, live: true })

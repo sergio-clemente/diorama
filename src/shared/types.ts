@@ -35,7 +35,9 @@ export type BackdropLayer = { depth?: number; opacity?: number } & (
   | { kind: 'svg'; svg: string; x?: number; y?: number; width?: number; foot?: boolean }
 )
 
-export interface Ground { svg: string; at: { col: number; row: number }; size: { cols: number; rows: number } }
+export interface Ground { svg: string; at: { col: number; row: number }; size: { cols: number; rows: number }; /** Fades out toward its edges. On a tilted board it does, unless this is false. */ fade?: boolean }
+/** What a tilted board stands on. It has no edge: it runs on past the steps and fades into the backdrop. */
+export interface FloorLook { pattern?: 'grid' | 'tiles' | 'dots' | 'waves' | 'plain'; /** The floor itself. Left out, the backdrop is the floor. */ color?: string; /** The lines or dots on it. */ line?: string }
 /** How rings are drawn. What is left out follows the look's lines. */
 export interface RingLook {
   /** road, rails, a path, or thread wound once more for each round; none leaves it to the agent's own drawing. */
@@ -64,8 +66,8 @@ export interface Look {
     states?: Partial<Record<NodeState, string>>
   }
   type: { display: FontKey; body: FontKey }
-  /** station: a sign under a mark. card: a plain plate. note: a paper card held by a pin. */
-  node: 'station' | 'card' | 'note'
+  /** station: a sign under a mark. card: a plain plate. note: a paper card held by a pin. block: a solid block on a floor seen at an angle. */
+  node: 'station' | 'card' | 'note' | 'block'
   /** thread runs from pin to pin; trail wanders like a footpath. */
   edge: 'transit' | 'curve' | 'thread' | 'trail'
   traveller: 'train' | 'dot' | 'none'
@@ -74,6 +76,12 @@ export interface Look {
   backdrop: BackdropLayer[]
   /** A drawing the plan stands on. It lies on the same grid as the steps and moves with them. */
   ground?: Ground
+  /** The endless floor under a tilted plan. */
+  floor?: FloorLook
+  /** The ground is seen at an angle, and the steps stand on it. Blocks always are. */
+  tilt?: boolean
+  /** How the map changes to another journey. Left out, it fades and slides. */
+  turn?: 'slide' | 'fade' | 'zoom' | 'none'
   /** 1 is the normal pace; 1.5 is slower and calmer. */
   pace?: number
 }

@@ -23,12 +23,16 @@ A living picture of what Claude is planning and doing. Type `/diorama` and a win
 | --- | --- |
 | `/diorama <task>` | Claude plans the task, draws it and waits for your approval before starting. |
 | `/diorama` | Claude turns the work in this conversation into a board, without stopping it. |
+| `/diorama-3d <task>` | The same as `/diorama <task>`, with the map in perspective. |
+| `/diorama-3d` | Shows the board you have in perspective, or makes one of the work in this conversation. |
 
-Closed the window? The **Open Diorama board** button above the message box brings it back, with the same board. It is there once the conversation has a board, also after you resume it later.
+The map is flat unless you ask for perspective. To go back, tell Claude: "make it flat again".
+
+Closed the window? The small **Open Diorama** under the message box brings it back, with the same board. (In the terminal and in VS Code it stands above the box.) It is there once the conversation has a board, also after you resume it later.
 
 In the window: drag to move, scroll to zoom, `1` overview, `2` presentation, `F` see everything, `/` or `Ctrl+F` find a step, `Esc` back, `F11` full screen, `Ctrl+Shift+M` small window, `Ctrl+Shift+R` put the interface back to normal.
 
-The shelf (the button at the top left) keeps your boards: rename them, put them away or delete them there. Four examples are on it: a software project as a night transit map, a study as a naturalist’s journal, a festival as an island, and a bakery that tries its bread again until people like it.
+The shelf (the button at the top left) keeps your boards: rename them, put them away or delete them there. Six examples are on it: a software project as a night transit map, a study as a naturalist’s journal, a festival as an island, a bakery that tries its bread again until people like it, a photo archive moving house as a paper model, and a month around Europe on a tilted map.
 
 You can ask Claude to change the window too: "put it on my second screen", "make it bigger", "hide the mini-map", "calmer colours".
 
@@ -44,7 +48,7 @@ Everything stays on this computer. Boards are saved in `.diorama` in your home f
 
 On Windows, Diorama adds itself to the Start menu, because Windows takes the name and icon of its notifications from there. To remove everything it keeps, delete the `.diorama` folder and that entry.
 
-Until you type `/diorama`, the plugin does nothing and adds nothing to Claude's context. Claude asks for permission as it always does; Diorama never answers for you.
+Until you type `/diorama` or `/diorama-3d`, the plugin does nothing and adds nothing to Claude's context. Claude asks for permission as it always does; Diorama never answers for you.
 
 Tested on Windows 11. macOS and Linux should work but have not been tried.
 

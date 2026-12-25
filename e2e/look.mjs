@@ -23,11 +23,20 @@ const parts = {
   papers: s => each(s, ['fair', 'counts', 'paper', 'town']),
   isleSheets: s => each(s, ['ferry', 'food', 'power', 'tickets']),
   bakery: async ({ page, shot, wait }) => { await wait(700); await shot('b-overview'); await page.click('.ringwords'); await wait(900); await shot('b-rounds'); await present(page, 1); await wait(1300); await shot('b-stop') },
+  paper: async ({ page, shot, wait }) => { await wait(700); await shot('p-overview'); await page.click('[data-node="copy"] .nodebutton'); await wait(900); await shot('p-inspector'); await present(page, 1); await wait(1300); await shot('p-frame'); await page.keyboard.press('ArrowRight'); await wait(1200); await shot('p-years') },
+  paperEnd: async ({ page, shot, wait }) => { await present(page, 5); await wait(1500); await shot('p-end'); await page.keyboard.press('ArrowLeft'); await wait(1300); await shot('p-lever') },
+  paperNarrow: async ({ page, shot, wait }) => { await wait(400); await shot('p-narrow'); await present(page, 1); await wait(1300); await shot('p-narrow-present') },
+  europe: async ({ page, shot, wait }) => { await wait(800); await shot('e-overview'); await page.click('[data-node="venice"] .nodebutton'); await wait(900); await shot('e-inspector'); await present(page, 1); await wait(1400); await shot('e-west') },
+  europeEnd: async ({ page, shot, wait }) => { await present(page, 4); await wait(1500); await shot('e-night'); await page.keyboard.press('ArrowRight'); await wait(1400); await shot('e-end') },
+  europeSheets: s => each(s, ['lisbon', 'berlin']),
+  floors: async ({ page, shot, wait }) => { await wait(700); await page.mouse.move(700, 450); for (let i = 0; i < 9; i++) { await page.mouse.wheel(0, 260); await wait(60) } await wait(700); await shot('p-far') },
+  europeFar: async ({ page, shot, wait }) => { await wait(700); await page.mouse.move(700, 450); for (let i = 0; i < 9; i++) { await page.mouse.wheel(0, 260); await wait(60) } await wait(700); await shot('e-far') },
+  europeNarrow: async ({ page, shot, wait }) => { await wait(400); await shot('e-narrow'); await present(page, 2); await wait(1300); await shot('e-narrow-present') },
   isleNarrow: async ({ page, shot, wait }) => { await wait(400); await shot('i-narrow'); await present(page, 2); await wait(1300); await shot('i-narrow-present') },
   narrow: async ({ page, shot, wait }) => { await wait(400); await shot('narrow'); await present(page, 3); await wait(1300); await shot('narrow-present') },
 }
 /** Parts that look at another board than the first. */
-const boards = { journal: 'example-journal', meadow: 'example-journal', web: 'example-journal', isle: 'example-island', wind: 'example-island', walk: 'example-island', papers: 'example-journal', bakery: 'example-bakery', isleSheets: 'example-island', isleNarrow: 'example-island' }
+const boards = { journal: 'example-journal', meadow: 'example-journal', web: 'example-journal', isle: 'example-island', wind: 'example-island', walk: 'example-island', papers: 'example-journal', bakery: 'example-bakery', floors: 'example-paper', europeFar: 'example-europe', europe: 'example-europe', europeEnd: 'example-europe', europeSheets: 'example-europe', europeNarrow: 'example-europe', paper: 'example-paper', paperEnd: 'example-paper', paperNarrow: 'example-paper', isleSheets: 'example-island', isleNarrow: 'example-island' }
 const which = process.argv[2]
 if (which) {
   const s = await start({ ...(/narrow/i.test(which) ? { size: [760, 860] } : {}), env: boards[which] ? { DIORAMA_BOARD: boards[which] } : {} })

@@ -49,7 +49,14 @@ svg.fill { left: -18%; width: 136%; height: 100%; }
 .ring[data-state=waiting] { border-radius: 50%; background: var(--state); color: #fff; } .ring[data-state=waiting] > svg:first-child { display: none; }
 .journeys ul { position: absolute; left: 0; top: 46px; min-width: 280px; max-width: 100%; max-height: 60vh; overflow: auto; padding: 8px; display: grid; gap: 2px; } .journeys li button { width: 100%; display: flex; align-items: center; gap: 11px; padding: 8px 10px; border-radius: 9px; } .journeys li [aria-current=page] { background: color-mix(in srgb, var(--ink) 9%, var(--surface)); }
 .journeys li b, .journeys li small { display: block; line-height: 1.35; } .journeys li small { font-size: 13px; color: var(--muted); } .away { position: fixed; inset: 0; } .journeys > :not(.away) { z-index: 1; }
-.turned { animation: turn .38s var(--out); } @keyframes turn { from { opacity: 0; transform: translateX(calc(var(--from) * 56px)); } }
+/* Another journey: the old map fades and slides away while the new one fades and slides in from the side it lies on.
+   What is in the view moves; the view itself stays, so that its edge is never seen. */
+.stagehost { --in: none; --away: none; --slidein: calc(var(--from) * 84px); --slideaway: calc(var(--from) * -56px); }
+.app:is([data-turn=fade], [data-turn=zoom]) .stagehost { --slidein: 0px; --slideaway: 0px; } .app[data-turn=zoom] .stagehost { --in: scale(.955); --away: scale(1.035); }
+.turned .world { animation: slidein .46s var(--out); } @keyframes slidein { from { translate: var(--slidein) 0; } }
+.leaving .world { animation: slideaway .3s var(--out) forwards; } @keyframes slideaway { to { translate: var(--slideaway) 0; } }
+.turned { animation: pagein .46s var(--out); } @keyframes pagein { from { opacity: 0; transform: var(--in); } }
+.leaving { pointer-events: none; animation: pageout .3s var(--out) forwards; } @keyframes pageout { to { opacity: 0; transform: var(--away); } } .app[data-turn=none] :is(.turned, .turned .world) { animation: none; }
 
 /* World: it fades out where the title bar and the caption are, so words never lie on top of words. */
 .stagehost, .mapscene { --l: 0px; mask-image: linear-gradient(to bottom, transparent var(--t, 46px), #000 calc(var(--t, 46px) + 20px)), linear-gradient(to right, transparent var(--l), #000 calc(var(--l) + 46px)); mask-composite: intersect; }
@@ -113,6 +120,10 @@ svg.fill { left: -18%; width: 136%; height: 100%; }
 .peek { position: absolute; left: 22px; top: -38px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); border: 2.5px solid var(--surface); transition: transform .16s var(--out); }
 
 .ground { position: absolute; max-width: none; pointer-events: none; user-select: none; }
+/* The floor of a tilted board runs on for ever, and fades toward the edges of the window. */
+.endless { position: absolute; inset: 0; pointer-events: none; mask-image: radial-gradient(74% 82%, #000 30%, rgb(0 0 0 / .84) 48%, rgb(0 0 0 / .5) 66%, rgb(0 0 0 / .2) 82%, rgb(0 0 0 / .05) 94%, transparent); } .endless svg { overflow: visible; }
+/* A ground without an edge: solid in the middle, then away. */
+.ground.fading { mask-image: radial-gradient(closest-side, #000 60%, rgb(0 0 0 / .86) 68%, rgb(0 0 0 / .56) 77%, rgb(0 0 0 / .22) 87%, rgb(0 0 0 / .05) 95%, transparent); }
 .lines.over { z-index: 3; }
 .thread .bed { stroke: color-mix(in srgb, var(--ink) 42%, transparent); stroke-width: 2.5; transform: translate(1px, 4px); opacity: .45; }
 .thread .rail { stroke: currentColor; stroke-width: 2.8; }
@@ -223,7 +234,7 @@ svg.fill { left: -18%; width: 136%; height: 100%; }
 .finder { position: absolute; inset: 0; z-index: 32; } .finder > .panel { position: absolute; left: 50%; top: 58px; width: min(520px, calc(100% - 32px)); transform: translateX(-50%); padding: 8px; } .findbox { display: flex; align-items: center; gap: 10px; padding: 4px 10px; } .findbox input { flex: 1; min-width: 0; font: inherit; font-size: 17px; color: var(--ink); background: none; border: 0; outline: 0; padding: 7px 0; } .findbox input::placeholder { color: var(--muted); }
 .finder ul { max-height: 50vh; overflow: auto; margin-top: 6px; } .finder li button { display: flex; gap: 11px; width: 100%; padding: 7px 10px; border-radius: 9px; } .finder li[aria-selected=true] button { background: color-mix(in srgb, var(--ink) 9%, var(--surface)); } .finder li i { width: 21px; height: 21px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--state); color: var(--surface); } .finder li b, .finder li small { display: block; line-height: 1.35; } .finder li small { font-size: 13px; color: var(--muted); } .finder .quiet { padding: 6px 12px 10px; }
 .atlas { position: absolute; inset: 58px 20px 20px; overflow: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(430px, 100%), 1fr)); grid-auto-rows: minmax(250px, 1fr); gap: 16px; }
-.land-card { display: flex; flex-direction: column; overflow: hidden; min-height: 0; transition: transform .2s var(--out); } .land-card[aria-current] { outline: 3px solid var(--accent); outline-offset: -3px; } .far-map { flex: 1; min-height: 0; display: grid; padding: 16px 20px 8px; background: color-mix(in srgb, var(--ink) 7%, var(--surface)); } .far-map svg { width: 100%; height: 100%; min-height: 0; }
+.land-card { display: flex; flex-direction: column; overflow: hidden; min-height: 0; transition: transform .2s var(--out); } .land-card[aria-current] { outline: 3px solid var(--accent); outline-offset: -3px; } .far-map { overflow: hidden; flex: 1; min-height: 0; display: grid; padding: 16px 20px 8px; background: color-mix(in srgb, var(--ink) 7%, var(--surface)); } .far-map svg { width: 100%; height: 100%; min-height: 0; }
 .land-words { display: grid; grid-template-columns: 1fr auto; gap: 2px 14px; align-items: baseline; padding: 14px 20px 16px; } .land-words b { font-family: var(--display); font-size: 21px; line-height: 1.2; } .land-words em { font-style: normal; font-size: 14px; font-weight: 600; } .land-words .meter, .land-words small { grid-column: 1 / -1; } .land-words small { font-size: 14.5px; color: var(--muted); }
 .app:not(.narrow) .atlas[data-few=true] { grid-template-columns: 1fr; grid-auto-rows: minmax(190px, 1fr); } .app:not(.narrow) .atlas[data-few=true] .land-card { flex-direction: row; } .app:not(.narrow) .atlas[data-few=true] .land-words { width: 330px; align-content: center; padding: 20px 26px; }
 .choices { padding: 6px 30px; } .choices article { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 10px 40px; padding: 22px 0; } .choices article + article { border-top: 1.5px solid color-mix(in srgb, var(--ink) 14%, var(--surface)); } .choices header { display: grid; gap: 4px; align-content: start; } .choices h2 { font-family: var(--display); font-size: 24px; line-height: 1.18; text-wrap: balance; } .choices h3 { font-size: 14.5px; } .reason { display: grid; gap: 9px; justify-items: start; max-width: 66ch; } .reason ul { display: grid; gap: 5px; } .reason li { display: flex; gap: 8px; } .reason li svg { flex: none; margin-top: 4px; color: var(--muted); } .narrow .choices article { grid-template-columns: 1fr; }
@@ -330,6 +341,7 @@ svg.fill { left: -18%; width: 136%; height: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
   .traveller, .parcel, .breath { animation: none; } .traveller { offset-distance: 50%; } .parcel { offset-distance: 50%; } .breath { opacity: .5; transform: scale(1.3); }
+  .turned .world { animation: none; }
   .turned, .caption > *, .margin .note, .barrow i, .trace { animation-name: fadein; } @keyframes fadein { from { opacity: 0; } }
   .inspector, .shelf, .toast, .strip, .plate, .framed { transition: opacity .2s; }
 }
@@ -344,7 +356,7 @@ svg.fill { left: -18%; width: 136%; height: 100%; }
 .loopring { position: absolute; overflow: visible; left: 0; top: 0; pointer-events: none; } .loopring { fill: none; stroke-linejoin: round; stroke-linecap: round; }
 .loopring .ringfloor { fill: var(--ring-fill, color-mix(in srgb, var(--on-sky) 6%, transparent)); }
 .ringart { position: absolute; max-width: none; translate: -50% -50%; pointer-events: none; user-select: none; }
-.ringturn { animation: turn calc(70s * var(--pace, 1)) linear infinite; will-change: transform; } .ringart.spin { animation: turn calc(90s * var(--pace, 1)) linear infinite; } @keyframes turn { to { transform: rotate(360deg); } }
+.ringturn { animation: goround calc(70s * var(--pace, 1)) linear infinite; will-change: transform; } .ringart.spin { animation: goround calc(90s * var(--pace, 1)) linear infinite; } @keyframes goround { to { transform: rotate(360deg); } }
 .bead circle { fill: var(--surface); stroke: color-mix(in srgb, var(--ink) 30%, var(--surface)); stroke-width: 4; } .bead path { stroke: var(--surface); stroke-width: 4; }
 .bead[data-kind=done] circle { fill: var(--state-done); stroke: var(--surface); } .bead[data-kind=passed] circle { fill: var(--track-line, var(--muted)); stroke: var(--surface); } .bead[data-kind=failed] circle { stroke: var(--state-failed); } .bead[data-kind=failed] path { stroke: var(--state-failed); }
 .bead[data-kind=now] circle { stroke: var(--accent); stroke-width: 5; } .bead[data-kind=now] path { stroke: var(--ink); stroke-width: 3.4; } .bead[data-busy=true] circle { fill: var(--state-working); stroke: var(--surface); } .bead[data-busy=true] path { stroke: var(--surface); }
@@ -372,3 +384,43 @@ svg.fill { left: -18%; width: 136%; height: 100%; }
 .lane i.before { opacity: .45; }
 @media (max-width: 900px) { .calendar { padding: 18px 14px; } .days, .weekdays { gap: 4px; } .days li { padding: 4px; } .days button { padding: 3px 5px; } .days button span { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; } }
 @media (prefers-reduced-motion: reduce) { .ringturn, .ringart.spin { animation: none; } }
+
+/* Solid blocks on a floor seen at an angle. The floor carries everything that lies flat; pictures and titles stand on the blocks. */
+.floor { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; } .floor.over { z-index: 900; pointer-events: none; }
+.floor .shadows path { stroke: var(--ink); stroke-width: 9; opacity: .13; }
+.nodes-block .nodebutton { left: -140px; top: -70px; width: 280px; height: 140px; display: block; pointer-events: none; outline: none; transition: transform .22s var(--out); }
+.nodes-block :is(.block path, .plate) { pointer-events: auto; } .nodes-block :is(.shade, .pulse, .halo) { pointer-events: none !important; }
+.block { position: absolute; left: 140px; top: 70px; overflow: visible; } .block path { stroke: var(--line); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; transition: fill .6s var(--out), stroke .3s; }
+.nodes-block .node { --line: var(--ink); --topside: var(--surface); --front: color-mix(in srgb, var(--track) 24%, var(--surface)); --side: color-mix(in srgb, var(--track) 78%, var(--ink)); }
+.block .top { fill: var(--topside); } .block .outline, .block .mark-line { fill: none; } .block .full { stroke: none; } .block stop { transition: stop-color .6s var(--out); } .tofront { stop-color: var(--front); } .toside { stop-color: var(--side); } .totrack { stop-color: var(--track); }
+.block .shade { fill: var(--ink); stroke: none; opacity: .17; } .block .halo { fill: none; stroke: none; } .block .pulse { fill: none; stroke: var(--track); stroke-width: 3; animation: pulse calc(3.6s * var(--pace)) var(--out) infinite; }
+@keyframes pulse { from { transform: scale(1); opacity: .95; } 70%, to { transform: scale(1.22); opacity: 0; } }
+.nodes-block .node[data-state=working] { --side: color-mix(in srgb, var(--track) 34%, var(--surface)); }
+.nodes-block .node[data-type=milestone] { --topside: color-mix(in srgb, var(--ink) 84%, var(--surface)); --front: var(--ink); --side: color-mix(in srgb, var(--ink) 92%, var(--surface)); --line: color-mix(in srgb, var(--surface) 70%, var(--ink)); }
+/* Not begun: only marked out, where the block will stand. */
+.nodes-block .node:is([data-state=planned], [data-state=skipped]):not([data-type=milestone]) { --topside: color-mix(in srgb, var(--surface) 95%, var(--muted)); --front: color-mix(in srgb, var(--surface) 88%, var(--muted)); --side: color-mix(in srgb, var(--surface) 74%, var(--muted)); --line: var(--muted); }
+.nodes-block .node:is([data-state=planned], [data-state=skipped]) :is(.top, .wall, .outline) { stroke-dasharray: 6 5; } .nodes-block .node[data-state=skipped] .block { opacity: .6; }
+.nodes-block .node.selected .halo { stroke: var(--accent); stroke-width: 4; } .nodes-block .nodebutton:focus-visible .halo { stroke: var(--on-sky); stroke-width: 3; }
+.nodes-block .node.fresh .halo { stroke: var(--accent); stroke-width: 4; stroke-dasharray: 2 9; stroke-linecap: round; }
+.nodes-block .plate { position: absolute; margin: 0; padding: 0 11px; display: flex; flex-direction: column; justify-content: center; text-align: left; background: none !important; box-shadow: none; border-radius: 0; transform: matrix(1, .5, 0, 1, 0, 0) !important; transform-origin: 0 0; outline: none !important; }
+.nodes-block .plate::after { content: none !important; } .nodes-block .plate b { font-size: 16px; line-height: 1.14; text-wrap: wrap; } .nodes-block .plate small { font-size: 13px; line-height: 1.25; margin-top: 1px; color: color-mix(in srgb, var(--ink) 82%, var(--surface)); }
+.nodes-block .node[data-type=milestone] .plate { color: var(--surface); } .nodes-block .node[data-type=milestone] .plate :is(b, small) { font-size: 16px; } .nodes-block .node[data-type=milestone] .plate small { font-size: 13px; }
+.nodes-block .mark { position: absolute; left: 100px; top: 30px; margin: 0; pointer-events: none; transform: matrix(1, .5, -1, .5, 0, 0); }
+.nodes-block .mark.pictured { left: 48px; top: -53px; width: 184px; height: 160px; transform: none; } .nodes-block .picture { width: 184px; height: 160px; }
+.nodes-block .badge { position: absolute; left: 106px; top: 154px; margin: 0; } .nodes-block .badge .breath { display: none; }
+.nodes-block .node .peek { left: 80px; top: -10px; }
+.nodes-block .mark em { transform: matrix(.5, -.5, 1, 1, 0, 0); } .nodes-block .mark .breath { display: none; }
+.tilted .ringwords { top: 6px; gap: 0 10px; flex-flow: row wrap; justify-content: center; max-width: 300px !important; } .tilted .ringwords[data-one=true] { top: 88px; } .tilted .ringnumber { font-size: 54px; margin: 0; } .tilted :is(.ringgoal, .ringnext, .ringtags) { width: 100%; justify-content: center; } .tilted .ringtags { margin-top: 5px; }
+/* Upright steps on tilted ground: tall drawings, and marks that lie flat. */
+.tilted:not(.nodes-block, .nodes-note) .mark.pictured { width: 184px; height: 160px; } .tilted:not(.nodes-block, .nodes-note) .picture { width: 184px; height: 160px; }
+.tilted:not(.nodes-block, .nodes-note) .nodebutton:has(.pictured) { top: -130px; } .tilted:not(.nodes-block, .nodes-note) .badge { margin: 0 24px 6px 0; }
+.tilted:not(.nodes-block, .nodes-note) .mark:not(.pictured) > :is(svg, .breath) { transform: matrix(1, .5, -1, .5, 0, 0); animation: none; } .tilted .mark em { position: relative; z-index: 1; }
+.tilted:not(.nodes-block, .nodes-note) .node:has(.pictured) .peek { left: 50px; top: -92px; }
+.tilted:not(.nodes-block) .node:is([data-state=planned], [data-state=skipped], [data-state=blocked]) .picture { filter: grayscale(.72) contrast(.72) brightness(1.22); opacity: .94; }
+.said-on.along { paint-order: stroke; stroke: var(--surface); stroke-width: 5px; stroke-linejoin: round; fill: var(--ink); font-size: 14px; }
+/* A tilted plan runs from the top left to the bottom right, so the small map goes to the free corner above. */
+.app[data-map-above] .corner .map { position: fixed; right: 20px; top: 62px; } .app[data-map-above][data-pages=true] .corner .map { top: 104px; }
+.nodes-block .bed { display: none; } .nodes-block .tip { stroke: currentColor; stroke-width: 4.5; } .nodes-block .ahead .tip { opacity: .85; }
+.said-on { fill: var(--on-sky); font: 600 13.5px var(--body); } .far .said-on { opacity: 0; }
+.nodes-block .target { width: 164px; height: 112px; margin: -56px 0 0 -82px; border-radius: 4px; }
+@media (prefers-reduced-motion: reduce) { .block .pulse { animation: none; opacity: .5; transform: scale(1.1); } }

@@ -7,6 +7,12 @@ export const PLATE = 176
 export interface Point { x: number; y: number }
 type Cell = { col: number; row: number }
 
+/** The ground seen at an angle: everything is laid out flat, as always, and only then tilted, two across for one down. */
+export const isTilted = (b: { look?: { node?: string; tilt?: boolean } | undefined }): boolean => b.look?.node === 'block' || !!b.look?.tilt
+/** From the flat grid to the picture, and back. */
+export const lay = (p: Point): Point => ({ x: p.x - p.y, y: (p.x + p.y) / 2 })
+export const unlay = (p: Point): Point => ({ x: p.x / 2 + p.y, y: p.y - p.x / 2 })
+
 function ranks(ids: string[], edges: { from: string; to: string }[]): Map<string, number> {
   const rank = new Map(ids.map(id => [id, 0]))
   // Longest path, bounded so a loop in the data cannot run away.
@@ -67,7 +73,7 @@ export function anglesOf(n: number): number[] {
 /** More than this do not fit on a ring. */
 export const MOST = 8
 export interface Ring { loop: Loop; col: number; row: number; /** In pixels at full size. */ r: number }
-export const radiusOf = (n: number, pictured: boolean): number => (n < 2 ? 180 : n <= 4 ? 214 : n <= 6 ? 256 : 348) + (pictured ? 26 : 0)
+export const radiusOf = (n: number, pictured: boolean, tilted = false): number => (n < 2 ? 180 : n <= 4 ? 214 : n <= 6 ? 256 : 348) + (tilted ? 86 : pictured ? 26 : 0)
 interface Rect { x0: number; y0: number; x1: number; y1: number }
 const meet = (a: Rect, b: Rect) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
 /** All the room a ring takes, with the titles of its steps. */
@@ -120,7 +126,7 @@ function withRings(board: Plan, loops: Loop[]): { cells: Map<string, Cell>; ring
   const ids = [...new Set(board.nodes.map(n => key(n.id)))], rank = ranks(ids, board.edges.map(e => ({ from: key(e.from), to: key(e.to) })))
   const lane = new Map(board.tracks.map((t, i) => [t.id, i])), laneOf = (track?: string) => lane.get(track ?? '') ?? 0
   const rings = loops.map(loop => {
-    const own = loop.steps.flatMap(id => byId.get(id) ?? []), r = radiusOf(loop.steps.length, pictured), put = own.flatMap(n => n.at ?? [])
+    const own = loop.steps.flatMap(id => byId.get(id) ?? []), r = radiusOf(loop.steps.length, pictured, isTilted(board)), put = own.flatMap(n => n.at ?? [])
     const by = loop.at ?? (put.length === own.length ? { col: put.reduce((s, c) => s + c.col, 0) / put.length, row: put.reduce((s, c) => s + c.row, 0) / put.length } : undefined)
     // How much further than usual its neighbours stand.
     const box = ringRect({ loop, col: 0, row: 0, r }, high, pictured)
@@ -146,7 +152,7 @@ function withRings(board: Plan, loops: Loop[]): { cells: Map<string, Cell>; ring
   settle(cells, fixed, c => placed.some(g => meet(ringRect(g, high, pictured), stepRect(c, high, pictured))))
   for (const g of placed) {
     const angles = anglesOf(g.loop.steps.length)
-    g.loop.steps.forEach((id, i) => { const a = ((angles[i] ?? 0) * Math.PI) / 180; if (byId.has(id)) cells.set(id, angles.length ? { col: g.col + (Math.cos(a) * g.r) / COL, row: g.row + (Math.sin(a) * g.r) / high } : { col: g.col, row: g.row - 44 / high }) })
+    g.loop.steps.forEach((id, i) => { const a = ((angles[i] ?? 0) * Math.PI) / 180; if (byId.has(id)) cells.set(id, angles.length ? { col: g.col + (Math.cos(a) * g.r) / COL, row: g.row + (Math.sin(a) * g.r) / high } : isTilted(board) ? { col: g.col - 52 / COL, row: g.row - 52 / high } : { col: g.col, row: g.row - 44 / high }) })
   }
   // In the order of the steps, as everywhere.
   return { cells: new Map(board.nodes.map(n => [n.id, cells.get(n.id)!])), rings: loops.map(l => placed.find(g => g.loop === l)!) }
@@ -219,19 +225,21 @@ export function thread(a: Point, b: Point, col = COL): string {
   return x2 > x + 4 ? `${first} Q${(x + x2) / 2} ${y2 + 12} ${x2} ${y2}` : first
 }
 /** A step as an obstacle: its middle, whether it has a drawing, how much its mark takes, and how many lines its title has. */
-export interface Site extends Point { picture?: boolean; big?: boolean; lines?: number; /** Only a point, where a line meets a ring. */ dot?: boolean; /** Something large to keep clear of. */ room?: Rect }
+export interface Site extends Point { picture?: boolean; /** On tilted ground drawings are taller. */ tall?: boolean; big?: boolean; lines?: number; /** Only a point, where a line meets a ring. */ dot?: boolean; /** Something large to keep clear of. */ room?: Rect }
 /** Where the mark or drawing stands, and the title sign under it. */
 export function boxesOf(s: Site): { mark: Rect; plate: Rect } {
   if (s.dot) { const none = { x0: Infinity, y0: s.y, x1: -Infinity, y1: s.y }; return { mark: none, plate: none } }
   if (s.room) return { mark: s.room, plate: s.room }
   const r = s.big ? 38 : 30, top = s.picture ? 34 : s.big ? 37 : 30
   return {
-    mark: s.picture ? { x0: s.x - 69, y0: s.y - 70, x1: s.x + 69, y1: s.y + 30 } : { x0: s.x - r, y0: s.y - r, x1: s.x + r, y1: s.y + r },
+    mark: s.picture && s.tall ? { x0: s.x - 66, y0: s.y - 104, x1: s.x + 66, y1: s.y + 30 } : s.picture ? { x0: s.x - 69, y0: s.y - 70, x1: s.x + 69, y1: s.y + 30 } : { x0: s.x - r, y0: s.y - r, x1: s.x + r, y1: s.y + r },
     plate: { x0: s.x - PLATE / 2, y0: s.y + top, x1: s.x + PLATE / 2, y1: s.y + top + 38 + 21 * (s.lines ?? 2) },
   }
 }
-/** Rows stand further apart when the steps have drawings, so a title never touches the drawing under it. A ground keeps the plain grid it was drawn for. */
-export const rowOf = (b: { nodes: { picture?: string | undefined }[]; look?: { ground?: unknown } | undefined }): number => (!b.look?.ground && b.nodes.some(n => n.picture) ? 216 : ROW)
+/** Rows stand further apart when the steps have drawings, so a title never touches the drawing under it. A ground keeps the plain grid it was drawn for. On tilted ground there is always more room between them: the grid is square there, and blocks need a little less. */
+export const rowOf = (b: { nodes: { picture?: string | undefined }[]; look?: { ground?: unknown; node?: string; tilt?: boolean } | undefined }): number => (b.look?.tilt && b.look.node !== 'block' ? COL : isTilted(b) || (!b.look?.ground && b.nodes.some(n => n.picture)) ? 216 : ROW)
+/** How far apart two steps in the same column must stand. */
+export const deepOf = (b: Pick<Board, 'nodes' | 'look'>): number => (b.look.node === 'block' ? 178 : b.look.tilt && b.nodes.some(n => n.picture) ? 200 : b.look.node === 'note' ? 156 : b.nodes.some(n => n.picture) ? 184 : 148)
 
 type Piece = [Point, Point, Point, Point]
 const between = (p: Point, q: Point, t: number): Point => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t })
@@ -252,7 +260,7 @@ function sway(piece: Piece, seed: number): Piece {
 /** How many titles and marks a line runs through; its own two ends count for their titles only. */
 function crossed(pieces: Piece[], from: Site, to: Site, others: Site[], half: number): number {
   const walls = [...[from, to].map(s => boxesOf(s).plate), ...others.flatMap(s => Object.values(boxesOf(s)) as Rect[])]
-  const points = pieces.flatMap(p => Array.from({ length: 25 }, (_, i) => at(p, i / 24)))
+  const points = pieces.flatMap(p => { const n = from.tall ? Math.max(24, Math.ceil(Math.hypot(p[3].x - p[0].x, p[3].y - p[0].y) / 10)) : 24; return Array.from({ length: n + 1 }, (_, i) => at(p, i / n)) })
   return walls.filter(w => points.some(p => p.x > w.x0 - half && p.x < w.x1 + half && p.y > w.y0 - half && p.y < w.y1 + half)).length
 }
 
@@ -276,18 +284,22 @@ export function way(from: Site, to: Site, others: Site[], kind: 'curve' | 'trail
     const via = (y: number): Piece[] => [straight(p, { x: a1, y: p.y }), ess({ x: a1, y: p.y }, { x: a2, y }), straight({ x: a2, y }, { x: b1, y }), ess({ x: b1, y }, { x: b2, y: q.y }), straight({ x: b2, y: q.y }, q)]
     tries.push([straight(p, { x: a1, y: p.y }), ess({ x: a1, y: p.y }, { x: a2, y: q.y }), straight({ x: a2, y: q.y }, q)], [straight(p, { x: b1, y: p.y }), ess({ x: b1, y: p.y }, { x: b2, y: q.y }), straight({ x: b2, y: q.y }, q)])
     if ((b1 - a2) * dir > 0) for (const s of others) if ((s.x - from.x) * dir > 60 && (to.x - s.x) * dir > 60) { const { mark, plate } = boxesOf(s); tries.push(via(mark.y0 - 16), via(plate.y1 + 16)) }
+    // On tilted ground: level up to the step in the way, and close around it.
+    if (from.tall) for (const s of others) if ((s.x - from.x) * dir > 160 && (to.x - s.x) * dir > 160) for (const y of [boxesOf(s).mark.y0 - 14, boxesOf(s).plate.y1 + 14]) { const [a, b, c, d] = [-154, -92, 92, 154].map(k => s.x + dir * k) as [number, number, number, number]; tries.push([straight(p, { x: a, y: p.y }), ess({ x: a, y: p.y }, { x: b, y }), straight({ x: b, y }, { x: c, y }), ess({ x: c, y }, { x: d, y: q.y }), straight({ x: d, y: q.y }, q)]) }
   }
   // One above the other: around the side, or straight down when there is room between title and drawing. A ring is only met from outside.
   const ringed = !!(from.dot || to.dot)
   if (!ringed || !tries.length) for (const side of [1, -1] as const) {
     const [r, s] = [port(from, side), port(to, side)], out = (side === 1 ? Math.max(r.x, s.x) : Math.min(r.x, s.x)) + side * 86
     tries.push([[r, { x: out, y: r.y }, { x: out, y: s.y }, s]])
+    // Tilted steps stand like bricks in a wall: a narrower or a wider way may fit between them.
+    if (from.tall || to.tall) for (const by of [14, 30, 48, 130, 190]) { const x = (side === 1 ? Math.max(r.x, s.x) : Math.min(r.x, s.x)) + side * by; tries.push([[r, { x, y: r.y }, { x, y: s.y }, s]]) }
     // A plain mark is narrow: first level past the title, then around.
     const x = (side === 1 ? Math.max(from.x, to.x) : Math.min(from.x, to.x)) + side * clear, turn = x + side * 44
     tries.push([straight(r, { x, y: r.y }), [{ x, y: r.y }, { x: turn, y: r.y }, { x: turn, y: s.y }, { x, y: s.y }], straight({ x, y: s.y }, s)])
   }
   const [up, low] = from.y < to.y ? [from, to] : [to, from], head = boxesOf(low).mark.y0 - 4, foot = boxesOf(up).plate.y1 + 8
-  if (!ringed && head - foot > 30) { const down: Piece = [{ x: up.x, y: foot }, { x: up.x, y: foot + (head - foot) * 0.6 }, { x: low.x, y: head - (head - foot) * 0.6 }, { x: low.x, y: head }]; tries.push([up === from ? down : (down.reverse() as Piece)]) }
+  if (!ringed && head - foot > 30 && (!from.tall || Math.abs(up.x - low.x) < (head - foot) * 2)) { const down: Piece = [{ x: up.x, y: foot }, { x: up.x, y: foot + (head - foot) * 0.6 }, { x: low.x, y: head - (head - foot) * 0.6 }, { x: low.x, y: head }]; tries.push([up === from ? down : (down.reverse() as Piece)]) }
   const length = (t: Piece[]) => t.reduce((n, z) => n + Math.hypot(z[3].x - z[0].x, z[3].y - z[0].y) + Math.abs(z[1].x - z[0].x) * 0.1, 0)
   let best: { pieces: Piece[]; hits: number; cost: number } | undefined
   for (const pieces of tries) {
@@ -306,4 +318,10 @@ export function overlaps(cells: Map<string, Cell>, w = PLATE + 8, h = 118, row =
     if (Math.abs(p.col - q.col) * COL < w && Math.abs(p.row - q.row) * row < h) out.push([a, b])
   }))
   return out
+}
+/** Steps that stand too close. Upright ones on tilted ground are judged as they are seen. */
+export function crowded(b: Pick<Board, 'nodes' | 'look'>, cells: Map<string, Cell>): [string, string][] {
+  const row = rowOf(b)
+  if (b.look.node === 'block' || !b.look.tilt) return overlaps(cells, PLATE + 8, deepOf(b), row)
+  return overlaps(new Map([...cells].map(([id, c]) => { const p = lay({ x: c.col * COL, y: c.row * row }); return [id, { col: p.x / COL, row: p.y / row }] })), PLATE + 8, deepOf(b), row)
 }

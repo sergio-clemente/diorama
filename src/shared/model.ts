@@ -1,5 +1,5 @@
 import { contrast, isHex } from './color'
-import { MOST, PLATE, layoutParts, layoutPlan, overlaps, ringClashes, rowOf } from './layout'
+import { MOST, crowded, layoutParts, layoutPlan, overlaps, ringClashes, rowOf } from './layout'
 import { circles, countOf, endRound, hasEnded, isGap, loopOf, readTime, roundOf, type RoundWords } from './loops'
 import { pagesOf, settleJourneys, stopsBy } from './journeys'
 import {
@@ -71,9 +71,17 @@ function ground(raw: unknown, was: Ground | undefined, where: string, issues: Is
   if (raw === null) return undefined
   const g = obj(raw), at = obj(g.at), size = obj(g.size), land = drawing(g.svg, 200_000)
   const [col, row, cols, rows] = [at.col, at.row, size.cols, size.rows].map(num)
-  if (land && col !== undefined && row !== undefined && cols !== undefined && rows !== undefined) return { svg: land, at: { col, row }, size: { cols, rows } }
+  if (land && col !== undefined && row !== undefined && cols !== undefined && rows !== undefined) return { svg: land, at: { col, row }, size: { cols, rows }, ...(typeof g.fade === 'boolean' ? { fade: g.fade } : {}) }
   if (raw) issues.push({ level: 'fix', where, text: 'Write it as { svg: "<svg …>", at: { col, row }, size: { cols, rows } }.' })
   return was
+}
+
+function floor(raw: unknown, was: Look['floor'], issues: Issue[]): Look['floor'] {
+  if (raw === undefined) return was
+  if (raw === null) return undefined
+  const f = obj(raw), kinds = ['grid', 'tiles', 'dots', 'waves', 'plain'] as const, pattern = kinds.find(k => k === f.pattern)
+  if ((f.pattern !== undefined && !pattern) || [f.color, f.line].some(c => c !== undefined && !isHex(c))) issues.push({ level: 'fix', where: 'look.floor', text: `Write it as { pattern, color, line }: the pattern is one of ${kinds.join(', ')}, the colours are hex.` })
+  return clean({ pattern: pattern ?? was?.pattern, color: isHex(f.color) ? f.color : was?.color, line: isHex(f.line) ? f.line : was?.line }) as Look['floor']
 }
 
 function look(raw: Raw, was: Look, issues: Issue[]): Look {
@@ -108,11 +116,14 @@ function look(raw: Raw, was: Look, issues: Issue[]): Look {
     name: str(raw.name, 60) ?? was.name,
     palette: clean({ surface: hex('surface'), ink: hex('ink'), muted: hex('muted'), onSky: hex('onSky'), accent: hex('accent'), part: isHex(p.part) ? p.part : was.palette.part, states: { ...was.palette.states, ...states } }),
     type: { display: font('display'), body: font('body') },
-    node: one(raw.node, ['station', 'card', 'note'] as const, was.node),
+    node: one(raw.node, ['station', 'card', 'note', 'block'] as const, was.node),
     edge: one(raw.edge, ['transit', 'curve', 'thread', 'trail'] as const, was.edge),
     traveller: one(raw.traveller, ['train', 'dot', 'none'] as const, was.traveller),
+    turn: one(raw.turn, ['slide', 'fade', 'zoom', 'none'] as const, was.turn ?? 'slide'),
+    tilt: raw.tilt === undefined ? was.tilt : raw.tilt === true || undefined,
     corner: Math.min(28, Math.max(0, num(raw.corner) ?? was.corner)),
     pace: Math.min(3, Math.max(0.5, num(raw.pace) ?? was.pace ?? 1)),
+    floor: floor(raw.floor, was.floor, issues),
     backdrop, ring, ground: ground(raw.ground, was.ground, 'look.ground', issues),
   }) as Look
 }
@@ -129,6 +140,7 @@ export function checkBoard(b: Board): Issue[] {
   need(muted, surface, 4.5, 'look.palette.muted', 'Quiet text on panels')
   const sky = b.look.backdrop.find(l => l.kind === 'sky')
   if (sky?.kind === 'sky') for (const c of sky.colors.slice(0, -1)) need(onSky, c, 3, 'look.palette.onSky', `Text on the sky colour ${c}`)
+  if (b.look.floor?.color && (b.look.tilt || b.look.node === 'block')) need(onSky, b.look.floor.color, 3, 'look.palette.onSky', 'Words written on the floor')
   if (b.look.ring?.fill) need(b.look.ring.ink ?? ink, b.look.ring.fill, 4.5, 'look.ring.ink', 'Text inside a ring')
   const pages = pagesOf(b)
   for (const { board: p } of pages) if (p.loops?.length) for (const [g, id] of ringClashes(layoutPlan(p).cells, layoutPlan(p).rings, rowOf(p), p.nodes.some(n => n.picture))) out.push({ level: 'fix', where: `loop ${g}, ${id}`, text: 'They stand in the same place. A ring needs about three columns and three rows: move one with `at`, or leave `at` out of both.' })
@@ -138,7 +150,7 @@ export function checkBoard(b: Board): Issue[] {
     if (!l.until && !l.times && !l.every) out.push({ level: 'fix', where: `loop ${l.id}`, text: 'Say what ends it, or how often it runs: `until`, `times` or `every`.' })
     if ((l.until?.length ?? 0) > 34) out.push({ level: 'fix', where: `loop ${l.id}`, text: 'Keep `until` under 34 characters, so it fits inside the ring. The detail goes in a note.' })
   }
-  for (const { board: p } of pages) for (const [a, c] of overlaps(layoutPlan(p).cells, PLATE + 8, p.look.node === 'note' ? 156 : p.nodes.some(n => n.picture) ? 184 : 148, rowOf(p))) out.push({ level: 'fix', where: `${a}, ${c}`, text: 'The title of one covers the picture or title of the other. Give one another `at`: a whole column or a whole row away.' })
+  for (const { board: p } of pages) for (const [a, c] of crowded(p, layoutPlan(p).cells)) out.push({ level: 'fix', where: `${a}, ${c}`, text: 'The title of one covers the picture or title of the other. Give one another `at`: a whole column or a whole row away.' })
   for (const n of b.nodes) {
     if (n.title.length > 44) out.push({ level: 'fix', where: n.id, text: 'The title is long for its plate. Keep it under 44 characters and move the rest to `text`.' })
     if (n.scene && !b.scenes[n.scene]) out.push({ level: 'hint', where: n.id, text: `Its scene "${n.scene}" has not arrived yet.` })

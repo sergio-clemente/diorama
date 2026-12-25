@@ -21,7 +21,8 @@ export interface Handlers {
   events(body: Record<string, unknown>): string
   listening(session: string): void
   /** Whether this session already has a board. */
-  knows(session: string): boolean
+  /** Whether the conversation has a board, and whether its map is seen at an angle. */
+  knows(session: string): { board: boolean; deep: boolean }
 }
 const listeners = new Map<string, ServerResponse>()
 
@@ -52,7 +53,7 @@ export async function startServer(h: Handlers): Promise<() => void> {
       // A web page can reach this port too: it has no token, and its Origin header gives it away.
       if (!local || req.headers.origin || got.length !== want.length || !timingSafeEqual(got, want)) return send(res, 403, { text: 'no' })
       const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-      if (req.method === 'GET' && url.pathname === '/v1/hello') return send(res, 200, { version: PROTOCOL, board: h.knows(url.searchParams.get('session') ?? '') })
+      if (req.method === 'GET' && url.pathname === '/v1/hello') return send(res, 200, { version: PROTOCOL, ...h.knows(url.searchParams.get('session') ?? '') })
       if (req.method === 'GET' && url.pathname === '/v1/listen') {
         const s = url.searchParams.get('session') ?? ''
         listeners.get(s)?.end()

@@ -18,6 +18,14 @@ See what Claude is planning and doing, as a living illustrated map. Diorama is a
 
 ![A festival plan as an island, each step a landmark](docs/island.png)
 
+**Or it can be seen at an angle.** A trip becomes a relief map with a landmark in every city.
+
+![A month around Europe by train, as a tilted map with landmarks](docs/europe.png)
+
+Steps can also be solid blocks. Here a photo archive moves house as a paper model, and what is not built yet is only marked out.
+
+![Moving a photo archive, as paper blocks on a cutting mat](docs/blocks.png)
+
 **Work that goes round is drawn round.** A loop shows the round it is in, what ends it, and how the earlier rounds went. The ring belongs to the board's world: a road, rails, wound thread, a path round a lake, or Claude's own drawing.
 
 ![A bakery baking the same bread again until nine of ten people like it, drawn as a ring](docs/loop.png)
@@ -40,6 +48,10 @@ You need [Node.js](https://nodejs.org) 22 or later. The window is drawn by Elect
 | --- | --- |
 | `/diorama <task>` | Claude plans the task, draws it and waits for your approval before starting. |
 | `/diorama` | Claude turns the work in this conversation into a board, without stopping it. |
+| `/diorama-3d <task>` | The same as `/diorama <task>`, with the map in perspective. |
+| `/diorama-3d` | Shows the board you have in perspective, or makes one of the work in this conversation. |
+
+The map is flat unless you ask for perspective. To go back, tell Claude: "make it flat again".
 
 [The plugin's guide](plugin/README.md) has the keys, what you can ask for, and what happens with your data: everything stays on your computer.
 

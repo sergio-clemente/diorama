@@ -1,5 +1,5 @@
 import { pagesOf } from './journeys'
-import { PLATE, layoutNodes, layoutPlan, looseOf, overlaps, ringClashes, rowOf } from './layout'
+import { crowded, layoutNodes, layoutPlan, looseOf, ringClashes, rowOf } from './layout'
 import { loopOf } from './loops'
 import type { Board, BoardNode, Edit } from './types'
 
@@ -10,7 +10,7 @@ export function fits(page: Board, id: string, at: Cell): boolean {
   const shift = (c: Cell): Cell => ({ col: c.col + at.col - was.col, row: c.row + at.row - was.row })
   const cells = new Map([...plan.cells].map(([k, c]) => [k, mine.includes(k) ? shift(c) : c])), rings = plan.rings.map(g => (g.loop.id === ring?.id ? { ...g, ...shift(g) } : g))
   if (ringClashes(cells, rings, rowOf(page), pictured).some(([g, k]) => k === id || g === ring?.id || k === ring?.id)) return false
-  return !overlaps(cells, PLATE + 8, page.look.node === 'note' ? 156 : pictured ? 184 : 148, rowOf(page)).some(([x, y]) => mine.includes(x) !== mine.includes(y))
+  return !crowded(page, cells).some(([x, y]) => mine.includes(x) !== mine.includes(y))
 }
 
 /** Journeys the board found by itself become its own, so that one can be changed. */
