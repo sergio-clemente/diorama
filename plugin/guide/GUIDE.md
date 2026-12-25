@@ -13,7 +13,7 @@ The board is how the user sees the work: what the plan is, what is happening, wh
 
 ## The words
 
-A **board** holds one or more **journeys**. A journey is a set of **steps** (nodes) joined by **lines** (edges), from a start to an end. **Tracks** colour the strands of work inside it, a **scene** opens inside a step, and the **story** is a journey's presentation, made of **stops**. Use these words with the user.
+A **board** holds one or more **journeys**. A journey is a set of **steps** (nodes) joined by **lines** (edges), from a start to an end. **Tracks** colour the strands of work inside it, a **loop** is a ring of steps that are gone through again and again, and one time through it is a **round**, a **scene** opens inside a step, and the **story** is a journey's presentation, made of **stops**. Use these words with the user.
 
 ## Journeys
 
@@ -40,6 +40,40 @@ Each journey has a page of its own, with its own map and presentation, and the u
 - **Show what a step produced** with `results`, in `update` when the step is done: `results: [{ title: "The new menu", before: "C:/…/old.png", after: "C:/…/new.png" }, { title: "On a phone", picture: "C:/…/phone.png" }, { title: "The report", file: "C:/…/report.pdf" }]`. Full paths on this computer; pictures are PNG or JPEG. The board keeps its own copy of a picture, so send a new one when it changes; a file is only named and shown in its folder. A picture that proves the step says more than a sentence. The same title replaces the old one; `{ id, remove: true }` takes one away.
 - `edges` mean "leads to". `track` colours a strand of work; two to five tracks.
 
+## Loops: work that goes round
+
+Real work repeats: build, test, fix, and again; the same steps for twelve pages; a check every morning. **Never draw that as a line back**, and never as "Test 1, Test 2, Test 3". Make it a loop, and the board draws a ring with the round it is in, the goal in the middle, and how the last rounds went.
+
+```
+loops: [{ id: "hold", title: "Make it hold", steps: ["write", "test", "read", "cause"], until: "all tests pass" }]
+```
+
+- `steps` in the order they come round, eight at most. They need no edges between them. Only the way in (`agree` to `write`) and the way out (`test` to `ship`) are edges. A step that happens once stays outside.
+- **Say how it ends**: `until` (a goal you can check, under 34 characters, without the word "until"), `times` (a known number of rounds), or `every` (it runs by the clock). A goal and a limit go together: `until` with `times`.
+- `word` is what a round is called here: "Night", "Sprint", "Batch". `past: [{ at, score, result, ok, why }]` tells of rounds from before the board.
+- Leave `at` out and the ring finds its place. By hand, `at` is its middle, and it needs about three columns and three rows to itself.
+- A loop counts as one thing in "2 of 5 done", finished when its goal is met.
+
+**When a round ends**, say so with `update`, in the same call as its last step:
+
+```
+updates: [{ node: "cause", state: "done" }],
+rounds: [{ loop: "hold", score: "3 broke", result: "Only the refunds still fail", why: "Rounding is done twice" }]
+```
+
+Its steps go back to `planned` and the next round begins. `score` is a word or two for its tag ("7 of 10"), `result` a sentence, `why` the reason for another. `ok: false` marks a round that went wrong, not one that is simply not there yet. When the goal is met, add `done: true`: the way out opens, and steps the last round did not need are left out. To add to a round that is over, name it: `{ loop, round: 2, result }`.
+
+If rounds stop bringing the goal closer, do not go round for ever: say so, and `ask`.
+
+## Dates and schedules
+
+Diorama shows a schedule and what you tell about it. It starts nothing and reminds nobody; whatever runs the work does that. Tell the user so if they expect more. It hears of runs only while its window is open.
+
+- **A day something is due**: `due: "2027-01-15"` on a node, or `"2027-01-15T18:00"`.
+- **Work by the clock** is a loop with `every: "Every morning"`, `gap: "1d"` (min, h, d, w, mo) and `next: "2027-01-15T09:00"`. It may have a single step: then its runs stand on the ring like beads. `last` is the day it stops.
+- After each run, end the round. With a `gap` the board works out the next time itself; otherwise send `next`. When a run was expected and you said nothing, the board shows "No news", so tell it also when a run was skipped or failed.
+- Give only dates the user or the work gave you. The Calendar appears by itself when there are any.
+
 ## Room for every step
 
 A step is a picture with its title on a sign under it, and lines run beside the pictures. Nothing may cover anything else: not a title a picture, not a title a line. The board draws lines around the steps, but it needs the room:
@@ -54,9 +88,9 @@ The answer to `board` names every title, picture and line that still meet. Fix t
 
 ## The presentation
 
-`story` is a talk in 5 to 10 stops for one journey, not a list of nodes. Begin with why, end with what comes next, group stops into chapters. `say` is two sentences at most, as you would say them aloud. A stop can show a `node`, a `scene` (and its `step`), several nodes with `frame`, or the whole journey when it names none.
+`story` is a talk in 5 to 10 stops for one journey, not a list of nodes. Begin with why, end with what comes next, group stops into chapters. `say` is two sentences at most, as you would say them aloud. A stop can show a `node`, a `scene` (and its `step`), a whole `loop` with how its rounds went, several nodes with `frame`, or the whole journey when it names none.
 
-Notes are the margin: `explain`, `tip`, `warning`, `why`. Two sentences at most, the rest in `more`. Write one only where it tells the user something the picture does not. `on` is a node, or `scene:part`.
+Notes are the margin: `explain`, `tip`, `warning`, `why`. Two sentences at most, the rest in `more`. Write one only where it tells the user something the picture does not. `on` is a node, a loop, or `scene:part`.
 
 ## Several agents
 

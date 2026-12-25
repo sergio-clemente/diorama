@@ -70,7 +70,7 @@ function ranks(ids, edges) {
   }
   return rank;
 }
-function settle(cells, fixed) {
+function settle(cells, fixed, shut = () => false) {
   const taken = /* @__PURE__ */ new Map();
   const key = (c) => `${Math.round(c.col * 2)}:${Math.round(c.row * 2)}`;
   for (const id of fixed) taken.set(key(cells.get(id)), id);
@@ -79,7 +79,7 @@ function settle(cells, fixed) {
     for (let i = 0; i < 40; i++) {
       const step = Math.ceil(i / 2) * (i % 2 ? 1 : -1);
       const next = { col: cell.col, row: cell.row + step };
-      if (!taken.has(key(next))) {
+      if (!taken.has(key(next)) && !shut(next)) {
         cells.set(id, next);
         taken.set(key(next), id);
         break;
@@ -107,33 +107,105 @@ function groupsOf(b) {
 }
 var SMALL = 4;
 function looseOf(b) {
-  const placed = new Set(b.nodes.filter((n2) => n2.at).map((n2) => n2.id)), all = groupsOf(b);
+  const placed = new Set(b.nodes.filter((n2) => n2.at || b.loops?.some((l) => l.steps.includes(n2.id))).map((n2) => n2.id)), all = groupsOf(b);
   return all.some((g) => g.length >= SMALL) ? new Set(all.filter((g) => g.length < SMALL && !g.some((id) => placed.has(id))).flat()) : /* @__PURE__ */ new Set();
 }
-function layoutNodes(board) {
+function anglesOf(n2) {
+  if (n2 < 2) return [];
+  const above = Math.ceil(n2 / 2), below = n2 - above;
+  const spread = (k) => k === 1 ? [90] : k === 2 ? [45, 135] : k === 3 ? [30, 90, 150] : [22, 67, 113, 158];
+  return [...spread(above).map((a) => 180 + a), ...spread(below)];
+}
+var MOST = 8;
+var radiusOf = (n2, pictured) => (n2 < 2 ? 180 : n2 <= 4 ? 214 : n2 <= 6 ? 256 : 348) + (pictured ? 26 : 0);
+var meet = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+function ringRect(g, row, pictured) {
+  const x = g.col * COL, y = g.row * row, all = anglesOf(g.loop.steps.length).map((a) => ({ x: Math.cos(a * Math.PI / 180) * g.r, y: Math.sin(a * Math.PI / 180) * g.r })), up = pictured ? 74 : 44;
+  const r = g.r + (all.length ? 16 : 44);
+  return { x0: x - Math.max(r, ...all.map((p) => PLATE / 2 - p.x)), x1: x + Math.max(r, ...all.map((p) => PLATE / 2 + p.x)), y0: y - Math.max(r, ...all.map((p) => up - p.y)), y1: y + Math.max(r, ...all.map((p) => 112 + p.y)) };
+}
+var stepRect = (c, row, pictured) => ({ x0: c.col * COL - PLATE / 2, x1: c.col * COL + PLATE / 2, y0: c.row * row - (pictured ? 70 : 40), y1: c.row * row + 104 });
+function ringClashes(cells, rings, row, pictured) {
+  return rings.flatMap((g, i) => {
+    const area = ringRect(g, row, pictured);
+    return [...[...cells].filter(([id, c]) => !rings.some((o) => o.loop.steps.includes(id)) && meet(area, stepRect(c, row, pictured))).map(([id]) => [g.loop.id, id]), ...rings.slice(i + 1).filter((o) => meet(area, ringRect(o, row, pictured))).map((o) => [g.loop.id, o.loop.id])];
+  });
+}
+var layoutNodes = (board) => layoutPlan(board).cells;
+function layoutPlan(board) {
   const loose = looseOf(board);
   if (loose.size) {
-    const cells2 = layoutNodes({ ...board, nodes: board.nodes.filter((n2) => !loose.has(n2.id)) });
+    const { cells: cells2, rings } = layoutPlan({ ...board, nodes: board.nodes.filter((n2) => !loose.has(n2.id)) });
     const all = [...cells2.values()], left = Math.floor(Math.min(...all.map((c) => c.col))), wide = Math.max(5, Math.ceil(Math.max(...all.map((c) => c.col))) - left + 1), land = board.look?.ground;
     const top2 = Math.max(Math.ceil(Math.max(...all.map((c) => c.row))), land ? Math.ceil(land.at.row + land.size.rows) - 1 : -Infinity) + 1.5;
     const order = groupsOf({ nodes: board.nodes.filter((n2) => loose.has(n2.id)), edges: board.edges }).flatMap((g) => {
       const r = ranks(g, board.edges);
       return g.sort((a, b) => r.get(a) - r.get(b));
     });
-    order.forEach((id, i) => cells2.set(id, { col: left + i % wide, row: top2 + Math.floor(i / wide) }));
-    return cells2;
+    if (rings.length) {
+      const h = rowOf(board), deep = Math.max(...rings.map((g) => ringRect(g, h, board.nodes.some((n2) => n2.picture)).y1 / h));
+      order.forEach((id, i) => cells2.set(id, { col: left + i % wide, row: Math.max(top2, Math.ceil(deep) + 0.5) + Math.floor(i / wide) }));
+    } else order.forEach((id, i) => cells2.set(id, { col: left + i % wide, row: top2 + Math.floor(i / wide) }));
+    return { cells: cells2, rings };
   }
+  const has = new Set(board.nodes.map((n2) => n2.id)), loops2 = (board.loops ?? []).filter((l) => l.steps.some((id) => has.has(id)));
+  if (loops2.length) return withRings(board, loops2);
   const rank = ranks(board.nodes.map((n2) => n2.id), board.edges);
-  const rowOf2 = new Map(board.tracks.map((t, i) => [t.id, i]));
+  const lane = new Map(board.tracks.map((t, i) => [t.id, i]));
   const cells = /* @__PURE__ */ new Map();
   const fixed = /* @__PURE__ */ new Set();
   const rows = board.nodes.flatMap((n2) => n2.at ? [n2.at.row] : []), top = rows.length > board.nodes.length / 2 ? Math.floor(Math.min(...rows)) : 0;
   board.nodes.forEach((n2) => {
     if (n2.at) fixed.add(n2.id);
-    cells.set(n2.id, n2.at ?? { col: rank.get(n2.id) ?? 0, row: top + (rowOf2.get(n2.track ?? "") ?? 0) });
+    cells.set(n2.id, n2.at ?? { col: rank.get(n2.id) ?? 0, row: top + (lane.get(n2.track ?? "") ?? 0) });
   });
   settle(cells, fixed);
-  return cells;
+  return { cells, rings: [] };
+}
+function withRings(board, loops2) {
+  const pictured = board.nodes.some((n2) => n2.picture), high = rowOf(board), byId = new Map(board.nodes.map((n2) => [n2.id, n2]));
+  const key = (id) => {
+    const l = loops2.find((x) => x.steps.includes(id));
+    return l ? `loop ${l.id}` : id;
+  };
+  const ids = [...new Set(board.nodes.map((n2) => key(n2.id)))], rank = ranks(ids, board.edges.map((e) => ({ from: key(e.from), to: key(e.to) })));
+  const lane = new Map(board.tracks.map((t, i) => [t.id, i])), laneOf = (track) => lane.get(track ?? "") ?? 0;
+  const rings = loops2.map((loop) => {
+    const own2 = loop.steps.flatMap((id) => byId.get(id) ?? []), r = radiusOf(loop.steps.length, pictured), put = own2.flatMap((n2) => n2.at ?? []);
+    const by = loop.at ?? (put.length === own2.length ? { col: put.reduce((s, c) => s + c.col, 0) / put.length, row: put.reduce((s, c) => s + c.row, 0) / put.length } : void 0);
+    const box = ringRect({ loop, col: 0, row: 0, r }, high, pictured);
+    const wide = Math.max(0, Math.ceil((box.x1 + PLATE / 2 + 40) / COL * 2) / 2 - 1);
+    return { loop, r, by, wide, rank: rank.get(`loop ${loop.id}`), lane: laneOf(own2[0]?.track) };
+  });
+  const auto = rings.filter((g) => !g.by), rows = board.nodes.flatMap((n2) => n2.at && key(n2.id) === n2.id ? [n2.at.row] : []), top = rows.length > board.nodes.length / 2 ? Math.floor(Math.min(...rows)) : 0;
+  const across = (i) => {
+    const at = (k) => Math.max(0, ...auto.filter((g) => g.rank === k).map((g) => g.wide));
+    let s = i + at(i);
+    for (let k = 0; k < i; k++) s += 2 * at(k);
+    return s;
+  };
+  const placed = [];
+  for (const g of [...rings.filter((x) => x.by), ...auto]) {
+    const ring = { loop: g.loop, r: g.r, ...g.by ?? { col: across(g.rank), row: top + g.lane } };
+    if (!g.by) for (let i = 0; i < 40 && placed.some((o) => meet(ringRect(o, high, pictured), ringRect(ring, high, pictured))); i++) ring.row += 0.5;
+    placed.push(ring);
+  }
+  const cells = /* @__PURE__ */ new Map(), fixed = /* @__PURE__ */ new Set();
+  for (const n2 of board.nodes) {
+    if (key(n2.id) !== n2.id) continue;
+    if (n2.at) fixed.add(n2.id);
+    const i = rank.get(n2.id) ?? 0, level = [...rank].filter(([, k]) => k === i).length === 1 ? placed.find((g) => board.edges.some((e) => e.from === n2.id && g.loop.steps.includes(e.to) || e.to === n2.id && g.loop.steps.includes(e.from))) : void 0;
+    cells.set(n2.id, n2.at ?? { col: across(i), row: level?.row ?? top + laneOf(n2.track) });
+  }
+  settle(cells, fixed, (c) => placed.some((g) => meet(ringRect(g, high, pictured), stepRect(c, high, pictured))));
+  for (const g of placed) {
+    const angles = anglesOf(g.loop.steps.length);
+    g.loop.steps.forEach((id, i) => {
+      const a = (angles[i] ?? 0) * Math.PI / 180;
+      if (byId.has(id)) cells.set(id, angles.length ? { col: g.col + Math.cos(a) * g.r / COL, row: g.row + Math.sin(a) * g.r / high } : { col: g.col, row: g.row - 44 / high });
+    });
+  }
+  return { cells: new Map(board.nodes.map((n2) => [n2.id, cells.get(n2.id)])), rings: loops2.map((l) => placed.find((g) => g.loop === l)) };
 }
 function layoutParts(scene) {
   const rank = ranks(scene.parts.map((p) => p.id), scene.links);
@@ -156,7 +228,7 @@ function layoutParts(scene) {
   settle(cells, fixed);
   return cells;
 }
-var rowOf = (b) => !b.look.ground && b.nodes.some((n2) => n2.picture) ? 216 : ROW;
+var rowOf = (b) => !b.look?.ground && b.nodes.some((n2) => n2.picture) ? 216 : ROW;
 function overlaps(cells, w = PLATE + 8, h = 118, row = ROW) {
   const all = [...cells];
   const out = [];
@@ -164,6 +236,80 @@ function overlaps(cells, w = PLATE + 8, h = 118, row = ROW) {
     if (Math.abs(p.col - q.col) * COL < w && Math.abs(p.row - q.row) * row < h) out.push([a, b]);
   }));
   return out;
+}
+
+// src/shared/loops.ts
+var ENDED = ["done", "failed", "skipped"];
+var loopOf = (b, node) => b.loops?.find((l) => node !== void 0 && l.steps.includes(node));
+var roundOf = (l) => (l.past.at(-1)?.n ?? 0) + (l.done ? 0 : 1);
+var isEndless = (l) => !!l.every && !l.until && !l.times && !l.last;
+var stepsOf = (b, l) => l.steps.flatMap((id) => b.nodes.find((n2) => n2.id === id) ?? []);
+var part = (n2) => n2.state === "done" ? 1 : n2.state === "working" ? Math.min(0.95, n2.progress ?? 0) : 0;
+function countOf(b) {
+  const alone = b.nodes.filter((n2) => n2.state !== "skipped" && n2.type !== "finding" && !loopOf(b, n2.id));
+  const loops2 = (b.loops ?? []).filter((l) => l.done || stepsOf(b, l).some((n2) => n2.state !== "skipped")), ending = loops2.filter((l) => !isEndless(l) || l.done);
+  const all = alone.length + ending.length;
+  const share = ending.reduce((s, l) => s + (l.done ? 1 : l.times && !l.until ? Math.min(0.97, (l.past.length + stepsOf(b, l).reduce((x, n2) => x + part(n2), 0) / l.steps.length) / l.times) : 0), 0);
+  return { done: alone.filter((n2) => n2.state === "done").length + ending.filter((l) => l.done).length, all, going: loops2.length - ending.length, share: all ? (alone.reduce((s, n2) => s + part(n2), 0) + share) / all : 0 };
+}
+function readTime(v) {
+  if (typeof v === "number" && Number.isFinite(v) && v > 1e11) return v;
+  if (typeof v !== "string") return void 0;
+  const s = v.trim(), at = new Date(/^\d{4}-\d\d-\d\d$/.test(s) ? `${s}T00:00` : s.replace(/^(\d{4}-\d\d-\d\d) /, "$1T")).getTime();
+  return Number.isFinite(at) ? at : void 0;
+}
+var GAP = /^(\d{1,3})\s*(min|h|d|w|mo)$/;
+var isGap = (v) => typeof v === "string" && GAP.test(v) && parseInt(v) > 0;
+function later(at, gap) {
+  const m = GAP.exec(gap), n2 = Number(m[1]), d = new Date(at);
+  if (m[2] === "min") d.setTime(at + n2 * 6e4);
+  else if (m[2] === "h") d.setTime(at + n2 * 36e5);
+  else if (m[2] === "mo") d.setMonth(d.getMonth() + n2);
+  else d.setDate(d.getDate() + n2 * (m[2] === "w" ? 7 : 1));
+  return d.getTime();
+}
+function endRound(b, id, w, now) {
+  const l = b.loops.find((x) => x.id === id), steps2 = stepsOf(b, l), n2 = roundOf(l), from = Math.min(...steps2.map((s) => s.startedAt ?? Infinity));
+  const done = w.done === true || !!l.times && !l.until && n2 >= l.times;
+  let next = w.next;
+  if (next === void 0 && l.next !== void 0 && l.gap) {
+    next = l.next;
+    for (let i = 0; next <= now && i < 1e5; i++) next = later(next, l.gap);
+  }
+  const over = done || !!l.last && next !== void 0 && next > l.last, ok = w.ok ?? (over || l.every ? true : void 0);
+  const round = {
+    n: n2,
+    at: w.at ?? now,
+    ...from < Infinity ? { from } : {},
+    ...w.score ? { score: w.score } : {},
+    ...w.result ? { result: w.result } : {},
+    ...w.why ? { why: w.why } : {},
+    ...ok === void 0 ? {} : { ok },
+    steps: Object.fromEntries(steps2.map((s) => [s.id, { state: s.state, ...s.startedAt !== void 0 ? { from: s.startedAt } : {}, ...s.endedAt !== void 0 ? { to: s.endedAt } : {} }]))
+  };
+  const { next: _next, ...rest } = l;
+  const loop = { ...rest, past: [...l.past, round].slice(-200), ...over ? { done: true } : next !== void 0 ? { next } : {} };
+  const nodes = b.nodes.map((s) => {
+    if (!l.steps.includes(s.id)) return s;
+    if (over) return s.state === "planned" ? { ...s, state: "skipped", saidAt: now } : s;
+    const { startedAt: _a, endedAt: _z, now: _n, progress: _p, ...fresh } = s;
+    return { ...fresh, state: "planned", saidAt: now, ...s.items ? { items: s.items.map(({ done: _d, ...i }) => i) } : {} };
+  });
+  return { ...b, nodes, loops: b.loops.map((x) => x.id === id ? loop : x), updatedAt: now };
+}
+var hasEnded = (n2) => ENDED.includes(n2.state);
+function circles(b) {
+  const key = (id) => {
+    const l = loopOf(b, id);
+    return l ? `loop ${l.id}` : id;
+  };
+  let edges = b.edges.map((e) => [key(e.from), key(e.to)]).filter(([x, y]) => x !== y);
+  for (let n2 = -1; n2 !== edges.length; ) {
+    n2 = edges.length;
+    edges = edges.filter(([x, y]) => edges.some((e) => e[1] === x) && edges.some((e) => e[0] === y));
+  }
+  const left = new Set(edges.flat());
+  return b.nodes.filter((n2) => left.has(key(n2.id))).map((n2) => n2.id);
 }
 
 // src/shared/journeys.ts
@@ -225,7 +371,8 @@ function settleJourneys(b, before2) {
 function stopsBy(b, story = b.story) {
   const { journeys, of } = homes(b);
   const inside = new Map(b.nodes.flatMap((n2) => n2.scene ? [[n2.scene, of.get(n2.id)]] : []));
-  const sure = story.map((s) => (s.journey && journeys.some((j) => j.id === s.journey) ? s.journey : void 0) ?? of.get(s.node ?? "") ?? of.get(s.frame?.[0] ?? "") ?? inside.get(s.scene ?? ""));
+  const ring = (id) => b.loops?.find((l) => l.id === id)?.steps[0];
+  const sure = story.map((s) => (s.journey && journeys.some((j) => j.id === s.journey) ? s.journey : void 0) ?? of.get(s.node ?? ring(s.loop) ?? "") ?? of.get(s.frame?.[0] ?? "") ?? inside.get(s.scene ?? ""));
   return sure.map((j, i) => j ?? sure.slice(i).find(Boolean) ?? sure.slice(0, i).findLast(Boolean) ?? journeys[0]?.id ?? "");
 }
 function pagesOf(b) {
@@ -238,7 +385,7 @@ function pagesOf(b) {
     return {
       id: j.id,
       title: j.title,
-      board: { ...b, look: land ? { ...look3, ground: land } : look3, nodes, edges: b.edges.filter((e) => ids.has(e.from) && ids.has(e.to)), tracks: b.tracks.filter((t) => used.has(t.id)), story: b.story.filter((_, k) => stops[k] === j.id) }
+      board: { ...b, look: land ? { ...look3, ground: land } : look3, nodes, ...b.loops ? { loops: b.loops.filter((l) => l.steps.some((s) => ids.has(s))) } : {}, edges: b.edges.filter((e) => ids.has(e.from) && ids.has(e.to)), tracks: b.tracks.filter((t) => used.has(t.id)), story: b.story.filter((_, k) => stops[k] === j.id) }
     };
   });
 }
@@ -258,13 +405,20 @@ function walk(b, first) {
 function storyOf(b, many) {
   if (b.story.length >= (many ? Math.min(3, b.nodes.length) : 1)) return b.story;
   const at = layoutNodes(b), from = (x, y) => at.get(x).col - at.get(y).col || at.get(x).row - at.get(y).row;
-  return walk(b, from).map((n2) => ({ id: n2.id, title: n2.title, node: n2.id, ...n2.text ? { say: n2.text } : {}, ...b.story.find((s) => s.node === n2.id), chapter: b.tracks.find((t) => t.id === n2.track)?.title }));
+  const told = /* @__PURE__ */ new Set();
+  return walk(b, from).flatMap((n2) => {
+    const l = loopOf(b, n2.id), own2 = { id: n2.id, title: n2.title, node: n2.id, ...n2.text ? { say: n2.text } : {}, ...b.story.find((s) => s.node === n2.id), ...b.tracks.some((t) => t.id === n2.track) ? { chapter: b.tracks.find((t) => t.id === n2.track).title } : {} };
+    if (!l || told.has(l.id) || l.steps.length < 2) return [own2];
+    told.add(l.id);
+    return [{ id: `loop-${l.id}`, title: l.title ?? `${l.word ?? "Round"} ${roundOf(l)}`, loop: l.id, ...own2.chapter ? { chapter: own2.chapter } : {} }, own2];
+  });
 }
 function notesAt(b, on) {
   const scene = on.scene ? b.scenes[on.scene] : void 0;
-  if (!scene) return on.node ? b.notes.filter((n2) => n2.on === on.node).slice(-3) : [];
-  const step = scene.steps?.[on.step ?? 0], part = (n2) => n2.on.slice(scene.id.length + 1);
-  return b.notes.filter((n2) => n2.on.startsWith(`${scene.id}:`) && (!scene.steps?.length || step?.focus?.includes(part(n2)) || on.picked === part(n2))).slice(0, 3);
+  const about = on.node ?? on.loop;
+  if (!scene) return about ? b.notes.filter((n2) => n2.on === about).slice(-3) : [];
+  const step = scene.steps?.[on.step ?? 0], part2 = (n2) => n2.on.slice(scene.id.length + 1);
+  return b.notes.filter((n2) => n2.on.startsWith(`${scene.id}:`) && (!scene.steps?.length || step?.focus?.includes(part2(n2)) || on.picked === part2(n2))).slice(0, 3);
 }
 
 // src/shared/types.ts
@@ -334,11 +488,7 @@ function newBoard(title, now, id = `${slug(title) ?? "board"}-${now.toString(36)
     updatedAt: now
   };
 }
-function progressOf(b) {
-  const all = b.nodes.filter((n2) => n2.state !== "skipped" && n2.type !== "finding");
-  if (!all.length) return 0;
-  return all.reduce((sum, n2) => sum + (n2.state === "done" ? 1 : n2.state === "working" ? Math.min(0.95, n2.progress ?? 0) : 0), 0) / all.length;
-}
+var progressOf = (b) => countOf(b).share;
 function merge(old, changes, build) {
   const out = [...old];
   for (const raw of changes) {
@@ -391,6 +541,16 @@ function look(raw, was, issues) {
     issues.push({ level: "fix", where: `look.type.${k}`, text: `Pick one of: ${Object.keys(FONTS).join(", ")}.` });
     return was.type[k];
   };
+  const r = obj(raw.ring), colour = (k) => r[k] === void 0 ? was.ring?.[k] : isHex(r[k]) ? r[k] : void 0;
+  const pick = (k, from) => from.includes(r[k]) ? r[k] : void 0;
+  const ring = raw.ring === null ? void 0 : raw.ring === void 0 ? was.ring : clean({
+    line: pick("line", ["road", "rails", "path", "thread", "none"]) ?? was.ring?.line,
+    marks: pick("marks", ["arrows", "footprints", "none"]) ?? was.ring?.marks,
+    tags: pick("tags", ["cards", "stones", "papers"]) ?? was.ring?.tags,
+    gate: pick("gate", ["barrier", "signal", "gate", "none"]) ?? was.ring?.gate,
+    fill: colour("fill"),
+    ink: colour("ink")
+  });
   const kinds = ["sky", "stars", "sun", "clouds", "skyline", "hills", "water", "svg"];
   const backdrop = Array.isArray(raw.backdrop) ? list(raw.backdrop).filter((l) => {
     const ok = kinds.includes(l.kind) && (l.kind !== "sky" || Array.isArray(l.colors) && l.colors.length > 0 && l.colors.every(isHex)) && (l.kind !== "svg" || !!drawing(l.svg, 2e5));
@@ -407,6 +567,7 @@ function look(raw, was, issues) {
     corner: Math.min(28, Math.max(0, num(raw.corner) ?? was.corner)),
     pace: Math.min(3, Math.max(0.5, num(raw.pace) ?? was.pace ?? 1)),
     backdrop,
+    ring,
     ground: ground(raw.ground, was.ground, "look.ground", issues)
   });
 }
@@ -421,8 +582,16 @@ function checkBoard(b) {
   need(muted, surface, 4.5, "look.palette.muted", "Quiet text on panels");
   const sky = b.look.backdrop.find((l) => l.kind === "sky");
   if (sky?.kind === "sky") for (const c of sky.colors.slice(0, -1)) need(onSky, c, 3, "look.palette.onSky", `Text on the sky colour ${c}`);
+  if (b.look.ring?.fill) need(b.look.ring.ink ?? ink, b.look.ring.fill, 4.5, "look.ring.ink", "Text inside a ring");
   const pages = pagesOf(b);
-  for (const { board: p } of pages) for (const [a, c] of overlaps(layoutNodes(p), PLATE + 8, p.look.node === "note" ? 156 : p.nodes.some((n2) => n2.picture) ? 184 : 148, rowOf(p))) out.push({ level: "fix", where: `${a}, ${c}`, text: "The title of one covers the picture or title of the other. Give one another `at`: a whole column or a whole row away." });
+  for (const { board: p } of pages) if (p.loops?.length) for (const [g, id] of ringClashes(layoutPlan(p).cells, layoutPlan(p).rings, rowOf(p), p.nodes.some((n2) => n2.picture))) out.push({ level: "fix", where: `loop ${g}, ${id}`, text: "They stand in the same place. A ring needs about three columns and three rows: move one with `at`, or leave `at` out of both." });
+  const round = circles(b);
+  if (round.length) out.push({ level: "fix", where: round.join(", "), text: `These steps lead back to each other, which a line cannot show. Make them a loop: \`loops: [{ id, title, steps: ${JSON.stringify(round)}, until: "what ends it" }]\`, in the order they come round, without the ones only visited once.` });
+  for (const l of b.loops ?? []) {
+    if (!l.until && !l.times && !l.every) out.push({ level: "fix", where: `loop ${l.id}`, text: "Say what ends it, or how often it runs: `until`, `times` or `every`." });
+    if ((l.until?.length ?? 0) > 34) out.push({ level: "fix", where: `loop ${l.id}`, text: "Keep `until` under 34 characters, so it fits inside the ring. The detail goes in a note." });
+  }
+  for (const { board: p } of pages) for (const [a, c] of overlaps(layoutPlan(p).cells, PLATE + 8, p.look.node === "note" ? 156 : p.nodes.some((n2) => n2.picture) ? 184 : 148, rowOf(p))) out.push({ level: "fix", where: `${a}, ${c}`, text: "The title of one covers the picture or title of the other. Give one another `at`: a whole column or a whole row away." });
   for (const n2 of b.nodes) {
     if (n2.title.length > 44) out.push({ level: "fix", where: n2.id, text: "The title is long for its plate. Keep it under 44 characters and move the rest to `text`." });
     if (n2.scene && !b.scenes[n2.scene]) out.push({ level: "hint", where: n2.id, text: `Its scene "${n2.scene}" has not arrived yet.` });
@@ -497,6 +666,7 @@ function applyBoard(b, raw, now) {
         return text ? [{ text, ...obj(i).done === true ? { done: true } : {} }] : [];
       }) : was?.items,
       scene: slug(r.scene) ?? was?.scene,
+      due: r.due === null ? void 0 : readTime(r.due) ?? was?.due,
       rejected: Array.isArray(r.rejected) ? r.rejected.slice(0, 8).flatMap((x) => {
         const t = str(typeof x === "string" ? x : obj(x).title, 90);
         return t ? [clean({ title: t, why: str(obj(x).why, 300) })] : [];
@@ -504,6 +674,8 @@ function applyBoard(b, raw, now) {
     }), was?.state, now);
   }).filter((n2) => !n2.journey || !gone.has(n2.journey)).slice(0, 200);
   const ids = new Set(next.nodes.map((n2) => n2.id));
+  next.loops = loops(b.loops ?? [], list(raw.loops), ids, issues);
+  if (!next.loops.length) delete next.loops;
   next.edges = merge(b.edges, list(raw.edges).map((e) => ({ ...e, id: e.id ?? `${slug(e.from)}--${slug(e.to)}` })), (r, was) => {
     const [from, to] = [slug(r.from) ?? was?.from, slug(r.to) ?? was?.to];
     if (!from || !to || !ids.has(from) || !ids.has(to)) {
@@ -512,6 +684,14 @@ function applyBoard(b, raw, now) {
     }
     return clean({ id: r.id, from, to, track: slug(r.track) ?? was?.track, label: str(r.label, 40) ?? was?.label });
   }).filter((e) => ids.has(e.from) && ids.has(e.to));
+  for (const l of next.loops ?? []) {
+    const back = (e) => l.steps.includes(e.from) && l.steps.includes(e.to) && l.steps.indexOf(e.to) <= l.steps.indexOf(e.from);
+    next.edges = next.edges.filter((e) => !back(e));
+    l.steps.slice(1).forEach((to, i) => {
+      const from = l.steps[i];
+      if (!next.edges.some((e) => e.from === from && e.to === to)) next.edges.push({ id: `${from}--${to}`, from, to });
+    });
+  }
   const settled = settleJourneys(next, b);
   next.journeys = settled.board.journeys ?? [];
   next.nodes = settled.board.nodes;
@@ -526,7 +706,7 @@ function applyBoard(b, raw, now) {
     const told = list(raw.story).slice(0, 40).flatMap((s, i) => {
       const title = str(s.title, 90);
       if (!title) return [];
-      return [clean({ id: slug(s.id) ?? `stop-${i + 1}`, journey: slug(s.journey) ?? (slug(s.node) || slug(s.scene) || s.frame ? void 0 : about), title, say: str(s.say, 600), chapter: str(s.chapter, 40), node: slug(s.node), scene: slug(s.scene), step: num(s.step), frame: Array.isArray(s.frame) ? s.frame.map(slug).filter((x) => !!x) : void 0 })];
+      return [clean({ id: slug(s.id) ?? `stop-${i + 1}`, journey: slug(s.journey) ?? (slug(s.node) || slug(s.scene) || slug(s.loop) || s.frame ? void 0 : about), title, say: str(s.say, 600), chapter: str(s.chapter, 40), node: slug(s.node), scene: slug(s.scene), step: num(s.step), loop: slug(s.loop), frame: Array.isArray(s.frame) ? s.frame.map(slug).filter((x) => !!x) : void 0 })];
     });
     next.story = told;
     if (told.length && next.journeys.length > 1) {
@@ -534,9 +714,60 @@ function applyBoard(b, raw, now) {
       next.story = [...kept2, ...told.map((s, i) => ({ ...s, journey: of[i], id: taken.has(s.id) ? `${of[i]}-${s.id}` : s.id }))];
     }
     for (const s of told) if (s.node && !ids.has(s.node)) issues.push({ level: "fix", where: `story ${s.id}`, text: `There is no node "${s.node}".` });
+    for (const s of told) if (s.loop && !next.loops?.some((l) => l.id === s.loop)) issues.push({ level: "fix", where: `story ${s.id}`, text: `There is no loop "${s.loop}".` });
   }
   return { board: next, issues: [...issues, ...checkBoard(next)] };
 }
+function loops(old, changes, ids, issues) {
+  const made = merge(old, changes, (r, was) => {
+    const id = r.id ?? slug(r.title), at = obj(r.at), where = `loop ${id ?? "?"}`;
+    if (!id) {
+      issues.push({ level: "fix", where: "loops", text: "A loop needs an `id` and its `steps`, in the order they come round." });
+      return null;
+    }
+    const asked = Array.isArray(r.steps) ? [...new Set(r.steps.flatMap((s) => slug(s) ?? []))] : was?.steps ?? [];
+    const lost = asked.filter((s) => !ids.has(s)), other = asked.filter((s) => ids.has(s) && old.some((l) => l.id !== id && l.steps.includes(s) && !changes.some((c) => slug(c.id) === l.id)));
+    if (lost.length) issues.push({ level: "fix", where, text: `There is no node ${lost.map((s) => `"${s}"`).join(", ")}. Send it in \`nodes\` first, or in the same call.` });
+    if (other.length) issues.push({ level: "fix", where, text: `${other.join(", ")} is on another loop already. A step goes round in one.` });
+    const steps2 = asked.filter((s) => !lost.includes(s) && !other.includes(s));
+    if (steps2.length > MOST) issues.push({ level: "fix", where, text: `A ring holds ${MOST} steps. Fold small ones into \`items\`.` });
+    if (!steps2.length) return null;
+    const time = (k) => {
+      if (r[k] === void 0) return was?.[k];
+      const t = readTime(r[k]);
+      if (t === void 0 && r[k] !== null) issues.push({ level: "fix", where, text: `Write \`${k}\` as "2027-01-15" or "2027-01-15T09:00".` });
+      return t;
+    };
+    if (r.gap !== void 0 && r.gap !== null && !isGap(r.gap)) issues.push({ level: "fix", where, text: 'Write `gap` as a number and min, h, d, w or mo: "1d", "2w".' });
+    const art = drawing(r.art, 8e4);
+    if (r.art && !art) issues.push({ level: "fix", where, text: "Its `art` is one `<svg \u2026>\u2026</svg>` under 80 KB." });
+    const past = was?.past.length || !Array.isArray(r.past) ? was?.past ?? [] : list(r.past).slice(-100).flatMap((p, i) => {
+      const end = readTime(p.at);
+      return [clean({ n: i + 1, at: end ?? 0, ...wordsOf(p) })];
+    });
+    return clean({
+      id,
+      title: str(r.title, 60) ?? was?.title,
+      steps: steps2.slice(0, MOST),
+      until: r.until === null ? void 0 : str(r.until, 60)?.replace(/^(until|até)\s+/i, "") ?? was?.until,
+      times: r.times === null ? void 0 : num(r.times) !== void 0 ? Math.min(999, Math.max(1, Math.round(num(r.times)))) : was?.times,
+      every: r.every === null ? void 0 : str(r.every, 40) ?? was?.every,
+      gap: r.gap === null ? void 0 : isGap(r.gap) ? r.gap : was?.gap,
+      next: time("next"),
+      last: time("last"),
+      word: str(r.word, 14) ?? was?.word,
+      past,
+      done: was?.done,
+      held: was?.held,
+      at: r.at === null ? void 0 : !was?.held && num(at.col) !== void 0 && num(at.row) !== void 0 ? { col: num(at.col), row: num(at.row) } : was?.at,
+      art: r.art === null ? void 0 : art ?? was?.art,
+      spin: typeof r.spin === "boolean" ? r.spin : was?.spin
+    });
+  });
+  const taken = /* @__PURE__ */ new Set();
+  return made.map((l) => ({ ...l, steps: l.steps.filter((s) => ids.has(s) && !taken.has(s) && !!taken.add(s)) })).filter((l) => l.steps.length).slice(0, 12);
+}
+var wordsOf = (r) => clean({ score: str(r.score, 14), result: str(r.result, 160), why: str(r.why, 240), ok: typeof r.ok === "boolean" ? r.ok : void 0 });
 function addResults(b, node, changes) {
   if (!changes.length) return b;
   return { ...b, nodes: b.nodes.map((n2) => {
@@ -546,9 +777,10 @@ function addResults(b, node, changes) {
     return { ...n2, results: results.slice(-12) };
   }) };
 }
-function applyUpdate(b, updates, by, now) {
+function applyUpdate(b, updates, by, now, rounds = []) {
   const issues = [];
   let next = { ...b, nodes: [...b.nodes], notes: [...b.notes], log: [...b.log], updatedAt: now };
+  const begun = /* @__PURE__ */ new Set();
   for (const u of updates.slice(0, 30)) {
     const id = slug(u.node);
     const i = next.nodes.findIndex((n2) => n2.id === id);
@@ -556,8 +788,12 @@ function applyUpdate(b, updates, by, now) {
       issues.push({ level: "fix", where: String(u.node), text: `No such node. There are: ${b.nodes.map((n2) => n2.id).join(", ")}.` });
       continue;
     }
+    const loop = loopOf(next, id), state = one(u.state, STATES, next.nodes[i].state);
+    if (loop && !loop.done && loop.steps[0] === id && state === "working" && hasEnded(next.nodes[i])) {
+      next = endRound(next, loop.id, {}, now);
+      begun.add(loop.id);
+    }
     const was = next.nodes[i];
-    const state = one(u.state, STATES, was.state);
     const node = stamp(clean({
       ...was,
       state,
@@ -573,6 +809,46 @@ function applyUpdate(b, updates, by, now) {
     if (note) next.notes.push(clean({ id: newId("note"), on: node.id, kind: one(u.kind, NOTE_KINDS, "explain"), text: note, by }));
     const finding = str(u.finding, 90);
     if (finding) next.notes.push(clean({ id: newId("note"), on: node.id, kind: "tip", text: finding, by }));
+  }
+  for (const r of rounds.slice(0, 12)) {
+    const id = slug(r.loop), loop = next.loops?.find((l) => l.id === id), about = num(r.round), words2 = wordsOf(r);
+    if (!loop) {
+      issues.push({ level: "fix", where: `loop ${String(r.loop)}`, text: `No such loop. ${next.loops?.length ? `There are: ${next.loops.map((l) => l.id).join(", ")}.` : "Make one with `board` and `loops`."}` });
+      continue;
+    }
+    const change = (f) => {
+      next = { ...next, loops: next.loops.map((l) => l.id === loop.id ? f(l) : l) };
+    };
+    const later2 = readTime(r.next);
+    if (r.next !== void 0 && later2 === void 0) issues.push({ level: "fix", where: `loop ${loop.id}`, text: 'Write `next` as "2027-01-15" or "2027-01-15T09:00".' });
+    if (about !== void 0 || begun.has(loop.id)) {
+      const n3 = about ?? loop.past.at(-1).n;
+      if (!loop.past.some((p) => p.n === n3)) {
+        issues.push({ level: "fix", where: `loop ${loop.id}`, text: `Round ${n3} is not over yet. To end it, leave \`round\` out.` });
+        continue;
+      }
+      begun.delete(loop.id);
+      change((l) => ({ ...l, past: l.past.map((p) => p.n === n3 ? { ...p, ...words2 } : p), ...later2 !== void 0 ? { next: later2 } : {} }));
+      continue;
+    }
+    if (loop.done) {
+      issues.push({ level: "fix", where: `loop ${loop.id}`, text: "It has ended. For more rounds, make a new loop." });
+      continue;
+    }
+    const n2 = roundOf(loop);
+    if (r.done !== true && Object.keys(words2).length === 0 && later2 !== void 0) {
+      change((l) => ({ ...l, next: later2 }));
+      continue;
+    }
+    next = endRound(next, loop.id, { ...words2, done: r.done === true, at: readTime(r.at), next: later2 }, now);
+    const after = next.loops.find((l) => l.id === loop.id);
+    next.log = [...next.log, clean({ at: now, text: `${loop.title ?? loop.id}: round ${n2} ended${words2.score ? `, ${words2.score}` : ""}`, node: loop.steps[0], by })];
+    if (!words2.score && !words2.result) issues.push({ level: "hint", where: `loop ${loop.id}`, text: `Say how round ${n2} went: \`rounds: [{ loop: "${loop.id}", round: ${n2}, score, result }]\`.` });
+    if (!after.done && loop.until && n2 % 4 === 0) issues.push({ level: "hint", where: `loop ${loop.id}`, text: `${n2} rounds, and the goal is not met. If they no longer bring it closer, ask the user how to go on.` });
+  }
+  for (const id of begun) {
+    const l = next.loops.find((x) => x.id === id);
+    issues.push({ level: "hint", where: `loop ${id}`, text: `Round ${roundOf(l)} has begun. Say how the last one went: \`rounds: [{ loop: "${id}", round: ${roundOf(l) - 1}, score, result, why }]\`.` });
   }
   next = { ...next, log: next.log.slice(-400), notes: next.notes.slice(-200) };
   return { board: next, issues };
@@ -704,8 +980,8 @@ var isUrgent = (f) => URGENT.includes(f.kind);
 function wordsFor(b, items) {
   const name = (id) => {
     if (!id) return "";
-    const n2 = b.nodes.find((x) => x.id === id), a = b.asks.find((x) => x.id === id), note = b.notes.find((x) => x.id === id);
-    return n2 ? ` on "${n2.title}" (node ${n2.id})` : a ? ` to your question "${a.text}"` : note ? ` on your note "${note.text}"` : ` on ${id}`;
+    const n2 = b.nodes.find((x) => x.id === id), a = b.asks.find((x) => x.id === id), note = b.notes.find((x) => x.id === id), l = b.loops?.find((x) => x.id === id && !n2);
+    return l ? ` on the loop "${l.title ?? l.id}" (loop ${l.id})` : n2 ? ` on "${n2.title}" (node ${n2.id})` : a ? ` to your question "${a.text}"` : note ? ` on your note "${note.text}"` : ` on ${id}`;
   };
   const line = (f) => {
     switch (f.kind) {
@@ -779,8 +1055,11 @@ Report how each stands now with \`mcp__diorama__update\`, in the same message as
 
 // src/shared/edit.ts
 function fits(page, id, at) {
-  const cells = new Map(layoutNodes(page)).set(id, at);
-  return !overlaps(cells, PLATE + 8, page.look.node === "note" ? 156 : page.nodes.some((n2) => n2.picture) ? 184 : 148, rowOf(page)).some((p) => p.includes(id));
+  const plan = layoutPlan(page), was = plan.cells.get(id), ring = loopOf(page, id), mine = ring?.steps ?? [id], pictured = page.nodes.some((n2) => n2.picture);
+  const shift = (c) => ({ col: c.col + at.col - was.col, row: c.row + at.row - was.row });
+  const cells = new Map([...plan.cells].map(([k, c]) => [k, mine.includes(k) ? shift(c) : c])), rings = plan.rings.map((g) => g.loop.id === ring?.id ? { ...g, ...shift(g) } : g);
+  if (ringClashes(cells, rings, rowOf(page), pictured).some(([g, k]) => k === id || g === ring?.id || k === ring?.id)) return false;
+  return !overlaps(cells, PLATE + 8, page.look.node === "note" ? 156 : pictured ? 184 : 148, rowOf(page)).some(([x, y]) => mine.includes(x) !== mine.includes(y));
 }
 function own(b) {
   if (b.journeys?.length) return b;
@@ -809,9 +1088,16 @@ function applyEdit(was, e, now) {
   const page = pagesOf(was).find((p) => p.board.nodes.some((n2) => n2.id === node.id));
   if (e.do === "place") {
     if (![e.at.col, e.at.row].every(Number.isFinite) || !fits(page.board, node.id, e.at)) return null;
-    const cells = layoutNodes(page.board), loose = looseOf(page.board), before2 = new Map(page.board.nodes.map((n2) => [n2.id, n2.at]));
-    const nodes = was.nodes.map((n2) => n2.id === node.id ? { ...n2, at: e.at, held: { ...n2.held, at: true } } : cells.has(n2.id) && !n2.at && !loose.has(n2.id) ? { ...n2, at: cells.get(n2.id) } : n2);
-    return { board: { ...was, nodes, updatedAt: now }, said: `The user moved "${node.title}" (${node.id}) on the map. Leave it there.`, on: `${node.id}:at`, undo: (b2) => ({ ...b2, nodes: b2.nodes.map((n2) => n2.id === node.id ? { ...n2, at: before2.get(n2.id), held: { ...n2.held, at: node.held?.at } } : before2.has(n2.id) && !before2.get(n2.id) ? { ...n2, at: void 0 } : n2) }) };
+    const { cells, rings } = layoutPlan(page.board), loop = loopOf(page.board, node.id), loose = looseOf(page.board), before2 = new Map(page.board.nodes.map((n2) => [n2.id, n2.at]));
+    const nodes = was.nodes.map((n2) => n2.id === node.id && !loop ? { ...n2, at: e.at, held: { ...n2.held, at: true } } : cells.has(n2.id) && !n2.at && !loose.has(n2.id) && !loopOf(page.board, n2.id) ? { ...n2, at: cells.get(n2.id) } : n2);
+    const c = cells.get(node.id), wasAt = new Map(rings.map((g) => [g.loop.id, { at: g.loop.at, held: g.loop.held }]));
+    const loops3 = was.loops?.map((l) => {
+      const g = rings.find((x) => x.loop.id === l.id);
+      return !g ? l : l.id === loop?.id ? { ...l, at: { col: g.col + e.at.col - c.col, row: g.row + e.at.row - c.row }, held: true } : { ...l, at: { col: g.col, row: g.row } };
+    });
+    const undoLoops = (b2) => b2.loops ? { loops: b2.loops.map((l) => wasAt.has(l.id) ? { ...l, ...wasAt.get(l.id) } : l) } : {};
+    if (loop) return { board: { ...was, nodes, loops: loops3, updatedAt: now }, said: `The user moved the loop "${loop.title ?? loop.id}" (${loop.id}) on the map. Leave it there.`, on: `${loop.id}:at`, undo: (b2) => ({ ...b2, ...undoLoops(b2), nodes: b2.nodes.map((n2) => before2.has(n2.id) && !before2.get(n2.id) ? { ...n2, at: void 0 } : n2) }) };
+    return { board: { ...was, nodes, ...loops3 ? { loops: loops3 } : {}, updatedAt: now }, said: `The user moved "${node.title}" (${node.id}) on the map. Leave it there.`, on: `${node.id}:at`, undo: (b2) => ({ ...b2, ...undoLoops(b2), nodes: b2.nodes.map((n2) => n2.id === node.id ? { ...n2, at: before2.get(n2.id), held: { ...n2.held, at: node.held?.at } } : before2.has(n2.id) && !before2.get(n2.id) ? { ...n2, at: void 0 } : n2) }) };
   }
   const b = own(was), isNew = e.to === "";
   let to = e.to;
@@ -821,12 +1107,13 @@ function applyEdit(was, e, now) {
   const there = [...layoutNodes(pagesOf(b).find((p) => p.id === to)?.board ?? { ...b, nodes: [], edges: [] }).values()];
   const end = there.length ? there.reduce((x, y) => y.col > x.col ? y : x) : void 0;
   const cut = b.edges.filter((x) => x.from === node.id || x.to === node.id), name = b.journeys.find((j) => j.id === to)?.title;
-  const board = { ...one2(b, (n2) => ({ ...n2, journey: to, at: end ? { col: end.col + 1, row: end.row } : { col: 0, row: 0 }, held: { ...n2.held, at: void 0, journey: true } })), journeys: isNew ? [...b.journeys, { id: to }] : b.journeys, edges: b.edges.filter((x) => !cut.includes(x)), updatedAt: now };
+  const loops2 = b.loops?.map((l) => ({ ...l, steps: l.steps.filter((s) => s !== node.id) })).filter((l) => l.steps.length);
+  const board = { ...one2(b, (n2) => ({ ...n2, journey: to, at: end ? { col: end.col + 1, row: end.row } : { col: 0, row: 0 }, held: { ...n2.held, at: void 0, journey: true } })), journeys: isNew ? [...b.journeys, { id: to }] : b.journeys, ...loops2 ? { loops: loops2 } : {}, edges: b.edges.filter((x) => !cut.includes(x)), updatedAt: now };
   return {
     board,
     on: `${node.id}:journey`,
     said: `The user moved "${node.title}" (${node.id}) to ${isNew ? `a new journey, ${to}. Give it a name` : `the journey ${name ? `"${name}" (${to})` : to}`}.${cut.length ? " Its old lines are gone: join it to the steps there if one leads to it." : ""}`,
-    undo: (x) => ({ ...one2(x, (n2) => ({ ...n2, journey: page.id, at: node.at, held: node.held })), journeys: isNew && !x.nodes.some((n2) => n2.id !== node.id && n2.journey === to) ? x.journeys.filter((j) => j.id !== to) : x.journeys, edges: [...x.edges, ...cut.filter((c) => !x.edges.some((y) => y.id === c.id) && [c.from, c.to].every((i) => x.nodes.some((n2) => n2.id === i)))] })
+    undo: (x) => ({ ...loopOf(b, node.id) ? { loops: b.loops } : {}, ...one2(b.loops && loopOf(b, node.id) ? { ...x, loops: b.loops } : x, (n2) => ({ ...n2, journey: page.id, at: node.at, held: node.held })), journeys: isNew && !x.nodes.some((n2) => n2.id !== node.id && n2.journey === to) ? x.journeys.filter((j) => j.id !== to) : x.journeys, edges: [...x.edges, ...cut.filter((c) => !x.edges.some((y) => y.id === c.id) && [c.from, c.to].every((i) => x.nodes.some((n2) => n2.id === i)))] })
   };
 }
 
@@ -835,6 +1122,14 @@ var KEEP = 3e3;
 function momentsBetween(a, b, now) {
   if (a === b) return [];
   const was = new Map(a?.nodes.map((n2) => [n2.id, n2])), out = [];
+  for (const l of b.loops ?? []) {
+    const old = a?.loops?.find((x) => x.id === l.id), last = old?.past.at(-1)?.n ?? 0;
+    if (!old) continue;
+    for (const r of l.past) if (r.n > last) {
+      for (const [id, s] of Object.entries(r.steps ?? {})) if (was.get(id)?.state !== s.state) out.push({ at: now - 1, node: id, kind: "state", was: was.get(id)?.state ?? "planned", state: s.state });
+      out.push({ at: now, node: l.steps[0], kind: "round", n: r.n });
+    }
+  }
   for (const n2 of b.nodes) {
     const o = was.get(n2.id);
     if (!o) out.push({ at: now, node: n2.id, kind: "added", state: n2.state });
@@ -855,10 +1150,10 @@ function stateAt(n2, own2, t) {
   if (added && t < added.at) return void 0;
   const told = own2.filter((m) => m.state), last = told.findLast((m) => m.at <= t);
   if (last) return last.state;
-  const later = told[0]?.was ?? n2.state;
+  const later2 = told[0]?.was ?? n2.state;
   if (n2.startedAt !== void 0 && t < n2.startedAt) return "planned";
   if (n2.endedAt !== void 0 && t < n2.endedAt) return n2.startedAt === void 0 ? "planned" : "working";
-  return later;
+  return later2;
 }
 var ownOf = (b) => {
   const m = /* @__PURE__ */ new Map();
@@ -873,9 +1168,11 @@ function newsSince(b, since) {
     if (!fresh.length) return [];
     const before2 = stateAt(node, all, since);
     if (before2 === void 0) return [{ node, kind: "added" }];
+    const round = fresh.some((m) => m.kind === "round");
+    if (node.state === "planned" && loopOf(b, node.id)) return round ? [{ node, kind: "round" }] : [];
     if (before2 !== node.state) return [{ node, kind: "state" }];
     const other = fresh.findLast((m) => m.kind === "scene" || m.kind === "result");
-    return other ? [{ node, kind: other.kind }] : [];
+    return other ? [{ node, kind: other.kind }] : round ? [{ node, kind: "round" }] : [];
   });
   return out.sort((x, y) => RANK.indexOf(x.node.state) - RANK.indexOf(y.node.state));
 }
@@ -1821,7 +2118,7 @@ async function checkPages(id, pages, shot = false) {
     return !seen2.has(k) && !!seen2.add(k);
   }), ...all[0]?.image ? { image: all[0].image } : {} };
 }
-var drawnOn = (p) => JSON.stringify([p.board.look.ground, p.board.nodes.map((n2) => [n2.id, n2.title, n2.type, n2.track, n2.picture, n2.at]), p.board.edges]);
+var drawnOn = (p) => JSON.stringify([p.board.look.ground, p.board.nodes.map((n2) => [n2.id, n2.title, n2.type, n2.track, n2.picture, n2.at]), p.board.edges, p.board.loops?.map((l) => [l.id, l.steps, l.until, l.times, l.every, l.word, l.at, l.art])]);
 async function control(id, input) {
   const asked = input.asked === true;
   if (!asked && stage.hold) return { text: 'Nothing changed: the user pressed "Hold still". Change the window only when they ask for it, with `asked: true`.' };
@@ -1861,7 +2158,7 @@ async function control(id, input) {
   }
   if (typeof input.go === "object" && input.go) {
     command({ do: "go", ...go });
-    did.push(go.journey ? `journey ${String(go.journey)}` : "camera");
+    did.push(go.loop ? `loop ${String(go.loop)}` : go.journey ? `journey ${String(go.journey)}` : "camera");
   }
   if (typeof input.stop === "string") {
     command({ do: "stop", stop: input.stop });
@@ -1938,7 +2235,7 @@ var handlers = {
         break;
       }
       case "update": {
-        const r = applyUpdate(b, Array.isArray(input.updates) ? input.updates : [], by, now);
+        const r = applyUpdate(b, Array.isArray(input.updates) ? input.updates : [], by, now, Array.isArray(input.rounds) ? input.rounds : []);
         r.board = withResults(r.board, input.updates, (x) => slug(x.node), r.issues);
         const replies = new Map((Array.isArray(input.feedback) ? input.feedback : []).map((f) => [String(f.id), typeof f.reply === "string" ? f.reply.slice(0, 400) : ""]));
         const next = { ...r.board, feedback: r.board.feedback.map((f) => replies.has(f.id) ? { ...f, state: "done", ...replies.get(f.id) ? { reply: replies.get(f.id) } : {} } : f) };

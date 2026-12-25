@@ -1,4 +1,4 @@
-import type { Board, BoardNode, MapScene, ScenePart } from './types'
+import type { Board, BoardNode, Loop, MapScene, ScenePart } from './types'
 
 /** Grid and geometry. One column is wide enough for a name plate and a clear gap where lines may change lanes. */
 export const COL = 244
@@ -22,7 +22,7 @@ function ranks(ids: string[], edges: { from: string; to: string }[]): Map<string
   return rank
 }
 
-function settle(cells: Map<string, Cell>, fixed: Set<string>): void {
+function settle(cells: Map<string, Cell>, fixed: Set<string>, shut: (c: Cell) => boolean = () => false): void {
   const taken = new Map<string, string>()
   const key = (c: Cell) => `${Math.round(c.col * 2)}:${Math.round(c.row * 2)}`
   for (const id of fixed) taken.set(key(cells.get(id)!), id)
@@ -31,7 +31,7 @@ function settle(cells: Map<string, Cell>, fixed: Set<string>): void {
     for (let i = 0; i < 40; i++) {
       const step = Math.ceil(i / 2) * (i % 2 ? 1 : -1)
       const next = { col: cell.col, row: cell.row + step }
-      if (!taken.has(key(next))) { cells.set(id, next); taken.set(key(next), id); break }
+      if (!taken.has(key(next)) && !shut(next)) { cells.set(id, next); taken.set(key(next), id); break }
     }
   }
 }
@@ -52,34 +52,104 @@ export function groupsOf(b: Pick<Board, 'nodes' | 'edges'>): string[][] {
 /** Fewer steps than this, joined to nothing else, are loose steps and no journey. */
 export const SMALL = 4
 /** Loose steps nobody gave a place: they stand together under the journey, not among its steps. */
-export function looseOf(b: Pick<Board, 'nodes' | 'edges'>): Set<string> {
-  const placed = new Set(b.nodes.filter(n => n.at).map(n => n.id)), all = groupsOf(b)
+export function looseOf(b: Pick<Board, 'nodes' | 'edges' | 'loops'>): Set<string> {
+  const placed = new Set(b.nodes.filter(n => n.at || b.loops?.some(l => l.steps.includes(n.id))).map(n => n.id)), all = groupsOf(b)
   return all.some(g => g.length >= SMALL) ? new Set(all.filter(g => g.length < SMALL && !g.some(id => placed.has(id))).flat()) : new Set()
 }
 
-/** Places every node: by its track (row) and how far along the work it comes (column), unless the agent placed it. */
-export function layoutNodes(board: Pick<Board, 'nodes' | 'edges' | 'tracks'> & { look?: Board['look'] }): Map<string, Cell> {
+/** Where the steps of a ring stand, clockwise from the left. The far left and right stay free: there the way comes in and goes out. */
+export function anglesOf(n: number): number[] {
+  if (n < 2) return []
+  const above = Math.ceil(n / 2), below = n - above
+  const spread = (k: number): number[] => (k === 1 ? [90] : k === 2 ? [45, 135] : k === 3 ? [30, 90, 150] : [22, 67, 113, 158])
+  return [...spread(above).map(a => 180 + a), ...spread(below)]
+}
+/** More than this do not fit on a ring. */
+export const MOST = 8
+export interface Ring { loop: Loop; col: number; row: number; /** In pixels at full size. */ r: number }
+export const radiusOf = (n: number, pictured: boolean): number => (n < 2 ? 180 : n <= 4 ? 214 : n <= 6 ? 256 : 348) + (pictured ? 26 : 0)
+interface Rect { x0: number; y0: number; x1: number; y1: number }
+const meet = (a: Rect, b: Rect) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
+/** All the room a ring takes, with the titles of its steps. */
+export function ringRect(g: Ring, row: number, pictured: boolean): Rect {
+  const x = g.col * COL, y = g.row * row, all = anglesOf(g.loop.steps.length).map(a => ({ x: Math.cos((a * Math.PI) / 180) * g.r, y: Math.sin((a * Math.PI) / 180) * g.r })), up = pictured ? 74 : 44
+  const r = g.r + (all.length ? 16 : 44)
+  return { x0: x - Math.max(r, ...all.map(p => PLATE / 2 - p.x)), x1: x + Math.max(r, ...all.map(p => PLATE / 2 + p.x)), y0: y - Math.max(r, ...all.map(p => up - p.y)), y1: y + Math.max(r, ...all.map(p => 112 + p.y)) }
+}
+const stepRect = (c: Cell, row: number, pictured: boolean): Rect => ({ x0: c.col * COL - PLATE / 2, x1: c.col * COL + PLATE / 2, y0: c.row * row - (pictured ? 70 : 40), y1: c.row * row + 104 })
+/** Steps that stand where a ring needs the room, and rings that meet. */
+export function ringClashes(cells: Map<string, Cell>, rings: Ring[], row: number, pictured: boolean): [string, string][] {
+  return rings.flatMap((g, i) => {
+    const area = ringRect(g, row, pictured)
+    return [...[...cells].filter(([id, c]) => !rings.some(o => o.loop.steps.includes(id)) && meet(area, stepRect(c, row, pictured))).map(([id]) => [g.loop.id, id] as [string, string]), ...rings.slice(i + 1).filter(o => meet(area, ringRect(o, row, pictured))).map(o => [g.loop.id, o.loop.id] as [string, string])]
+  })
+}
+
+type Plan = Pick<Board, 'nodes' | 'edges' | 'tracks' | 'loops'> & { look?: Board['look'] }
+export const layoutNodes = (board: Plan): Map<string, Cell> => layoutPlan(board).cells
+/** Places every node: by its track (row) and how far along the work it comes (column), unless the agent placed it. A loop takes its place as one thing, and its steps stand on its ring. */
+export function layoutPlan(board: Plan): { cells: Map<string, Cell>; rings: Ring[] } {
   const loose = looseOf(board)
   if (loose.size) {
-    const cells = layoutNodes({ ...board, nodes: board.nodes.filter(n => !loose.has(n.id)) })
+    const { cells, rings } = layoutPlan({ ...board, nodes: board.nodes.filter(n => !loose.has(n.id)) })
     const all = [...cells.values()], left = Math.floor(Math.min(...all.map(c => c.col))), wide = Math.max(5, Math.ceil(Math.max(...all.map(c => c.col))) - left + 1), land = board.look?.ground
     const top = Math.max(Math.ceil(Math.max(...all.map(c => c.row))), land ? Math.ceil(land.at.row + land.size.rows) - 1 : -Infinity) + 1.5
     const order = groupsOf({ nodes: board.nodes.filter(n => loose.has(n.id)), edges: board.edges }).flatMap(g => { const r = ranks(g, board.edges); return g.sort((a, b) => r.get(a)! - r.get(b)!) })
-    order.forEach((id, i) => cells.set(id, { col: left + (i % wide), row: top + Math.floor(i / wide) }))
-    return cells
+    if (rings.length) { const h = rowOf(board), deep = Math.max(...rings.map(g => ringRect(g, h, board.nodes.some(n => n.picture)).y1 / h)); order.forEach((id, i) => cells.set(id, { col: left + (i % wide), row: Math.max(top, Math.ceil(deep) + 0.5) + Math.floor(i / wide) })) }
+    else order.forEach((id, i) => cells.set(id, { col: left + (i % wide), row: top + Math.floor(i / wide) }))
+    return { cells, rings }
   }
+  const has = new Set(board.nodes.map(n => n.id)), loops = (board.loops ?? []).filter(l => l.steps.some(id => has.has(id)))
+  if (loops.length) return withRings(board, loops)
   const rank = ranks(board.nodes.map(n => n.id), board.edges)
-  const rowOf = new Map(board.tracks.map((t, i) => [t.id, i]))
+  const lane = new Map(board.tracks.map((t, i) => [t.id, i]))
   const cells = new Map<string, Cell>()
   const fixed = new Set<string>()
   // When most steps are placed by hand, and begin far down, the others join them there.
   const rows = board.nodes.flatMap(n => (n.at ? [n.at.row] : [])), top = rows.length > board.nodes.length / 2 ? Math.floor(Math.min(...rows)) : 0
   board.nodes.forEach((n: BoardNode) => {
     if (n.at) fixed.add(n.id)
-    cells.set(n.id, n.at ?? { col: rank.get(n.id) ?? 0, row: top + (rowOf.get(n.track ?? '') ?? 0) })
+    cells.set(n.id, n.at ?? { col: rank.get(n.id) ?? 0, row: top + (lane.get(n.track ?? '') ?? 0) })
   })
   settle(cells, fixed)
-  return cells
+  return { cells, rings: [] }
+}
+function withRings(board: Plan, loops: Loop[]): { cells: Map<string, Cell>; rings: Ring[] } {
+  const pictured = board.nodes.some(n => n.picture), high = rowOf(board), byId = new Map(board.nodes.map(n => [n.id, n]))
+  const key = (id: string) => { const l = loops.find(x => x.steps.includes(id)); return l ? `loop ${l.id}` : id }
+  const ids = [...new Set(board.nodes.map(n => key(n.id)))], rank = ranks(ids, board.edges.map(e => ({ from: key(e.from), to: key(e.to) })))
+  const lane = new Map(board.tracks.map((t, i) => [t.id, i])), laneOf = (track?: string) => lane.get(track ?? '') ?? 0
+  const rings = loops.map(loop => {
+    const own = loop.steps.flatMap(id => byId.get(id) ?? []), r = radiusOf(loop.steps.length, pictured), put = own.flatMap(n => n.at ?? [])
+    const by = loop.at ?? (put.length === own.length ? { col: put.reduce((s, c) => s + c.col, 0) / put.length, row: put.reduce((s, c) => s + c.row, 0) / put.length } : undefined)
+    // How much further than usual its neighbours stand.
+    const box = ringRect({ loop, col: 0, row: 0, r }, high, pictured)
+    const wide = Math.max(0, Math.ceil(((box.x1 + PLATE / 2 + 40) / COL) * 2) / 2 - 1)
+    return { loop, r, by, wide, rank: rank.get(`loop ${loop.id}`)!, lane: laneOf(own[0]?.track) }
+  })
+  const auto = rings.filter(g => !g.by), rows = board.nodes.flatMap(n => (n.at && key(n.id) === n.id ? [n.at.row] : [])), top = rows.length > board.nodes.length / 2 ? Math.floor(Math.min(...rows)) : 0
+  const across = (i: number) => { const at = (k: number) => Math.max(0, ...auto.filter(g => g.rank === k).map(g => g.wide)); let s = i + at(i); for (let k = 0; k < i; k++) s += 2 * at(k); return s }
+  const placed: Ring[] = []
+  for (const g of [...rings.filter(x => x.by), ...auto]) {
+    const ring: Ring = { loop: g.loop, r: g.r, ...(g.by ?? { col: across(g.rank), row: top + g.lane }) }
+    if (!g.by) for (let i = 0; i < 40 && placed.some(o => meet(ringRect(o, high, pictured), ringRect(ring, high, pictured))); i++) ring.row += 0.5
+    placed.push(ring)
+  }
+  const cells = new Map<string, Cell>(), fixed = new Set<string>()
+  for (const n of board.nodes) {
+    if (key(n.id) !== n.id) continue
+    if (n.at) fixed.add(n.id)
+    // Alone in its column, the step before or after a ring stands level with it.
+    const i = rank.get(n.id) ?? 0, level = [...rank].filter(([, k]) => k === i).length === 1 ? placed.find(g => board.edges.some(e => (e.from === n.id && g.loop.steps.includes(e.to)) || (e.to === n.id && g.loop.steps.includes(e.from)))) : undefined
+    cells.set(n.id, n.at ?? { col: across(i), row: level?.row ?? top + laneOf(n.track) })
+  }
+  settle(cells, fixed, c => placed.some(g => meet(ringRect(g, high, pictured), stepRect(c, high, pictured))))
+  for (const g of placed) {
+    const angles = anglesOf(g.loop.steps.length)
+    g.loop.steps.forEach((id, i) => { const a = ((angles[i] ?? 0) * Math.PI) / 180; if (byId.has(id)) cells.set(id, angles.length ? { col: g.col + (Math.cos(a) * g.r) / COL, row: g.row + (Math.sin(a) * g.r) / high } : { col: g.col, row: g.row - 44 / high }) })
+  }
+  // In the order of the steps, as everywhere.
+  return { cells: new Map(board.nodes.map(n => [n.id, cells.get(n.id)!])), rings: loops.map(l => placed.find(g => g.loop === l)!) }
 }
 
 export function layoutParts(scene: Pick<MapScene, 'parts' | 'links'>): Map<string, Cell> {
@@ -149,10 +219,11 @@ export function thread(a: Point, b: Point, col = COL): string {
   return x2 > x + 4 ? `${first} Q${(x + x2) / 2} ${y2 + 12} ${x2} ${y2}` : first
 }
 /** A step as an obstacle: its middle, whether it has a drawing, how much its mark takes, and how many lines its title has. */
-export interface Site extends Point { picture?: boolean; big?: boolean; lines?: number }
-interface Rect { x0: number; y0: number; x1: number; y1: number }
+export interface Site extends Point { picture?: boolean; big?: boolean; lines?: number; /** Only a point, where a line meets a ring. */ dot?: boolean; /** Something large to keep clear of. */ room?: Rect }
 /** Where the mark or drawing stands, and the title sign under it. */
 export function boxesOf(s: Site): { mark: Rect; plate: Rect } {
+  if (s.dot) { const none = { x0: Infinity, y0: s.y, x1: -Infinity, y1: s.y }; return { mark: none, plate: none } }
+  if (s.room) return { mark: s.room, plate: s.room }
   const r = s.big ? 38 : 30, top = s.picture ? 34 : s.big ? 37 : 30
   return {
     mark: s.picture ? { x0: s.x - 69, y0: s.y - 70, x1: s.x + 69, y1: s.y + 30 } : { x0: s.x - r, y0: s.y - r, x1: s.x + r, y1: s.y + r },
@@ -160,7 +231,7 @@ export function boxesOf(s: Site): { mark: Rect; plate: Rect } {
   }
 }
 /** Rows stand further apart when the steps have drawings, so a title never touches the drawing under it. A ground keeps the plain grid it was drawn for. */
-export const rowOf = (b: { nodes: { picture?: string | undefined }[]; look: { ground?: unknown } }): number => (!b.look.ground && b.nodes.some(n => n.picture) ? 216 : ROW)
+export const rowOf = (b: { nodes: { picture?: string | undefined }[]; look?: { ground?: unknown } | undefined }): number => (!b.look?.ground && b.nodes.some(n => n.picture) ? 216 : ROW)
 
 type Piece = [Point, Point, Point, Point]
 const between = (p: Point, q: Point, t: number): Point => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t })
@@ -191,7 +262,7 @@ function crossed(pieces: Piece[], from: Site, to: Site, others: Site[], half: nu
  */
 export function way(from: Site, to: Site, others: Site[], kind: 'curve' | 'trail' | 'rails'): { d: string; hits: number } {
   // Beside a drawing the line runs at its feet; a plain mark covers the line's end itself.
-  const port = (s: Site, side: 1 | -1): Point => (s.picture ? { x: s.x + side * 70, y: s.y + 12 } : { x: s.x + side * (s.big ? 30 : 20), y: s.y })
+  const port = (s: Site, side: 1 | -1): Point => (s.dot ? { x: s.x, y: s.y } : s.picture ? { x: s.x + side * 70, y: s.y + 12 } : { x: s.x + side * (s.big ? 30 : 20), y: s.y })
   const clear = PLATE / 2 + 12, seed = from.x + from.y * 3 + to.x * 7 + to.y, half = kind === 'curve' ? 4 : 8
   const tries: Piece[][] = []
   const dir: 1 | -1 = to.x >= from.x ? 1 : -1
@@ -206,8 +277,9 @@ export function way(from: Site, to: Site, others: Site[], kind: 'curve' | 'trail
     tries.push([straight(p, { x: a1, y: p.y }), ess({ x: a1, y: p.y }, { x: a2, y: q.y }), straight({ x: a2, y: q.y }, q)], [straight(p, { x: b1, y: p.y }), ess({ x: b1, y: p.y }, { x: b2, y: q.y }), straight({ x: b2, y: q.y }, q)])
     if ((b1 - a2) * dir > 0) for (const s of others) if ((s.x - from.x) * dir > 60 && (to.x - s.x) * dir > 60) { const { mark, plate } = boxesOf(s); tries.push(via(mark.y0 - 16), via(plate.y1 + 16)) }
   }
-  // One above the other: around the side, or straight down when there is room between title and drawing.
-  for (const side of [1, -1] as const) {
+  // One above the other: around the side, or straight down when there is room between title and drawing. A ring is only met from outside.
+  const ringed = !!(from.dot || to.dot)
+  if (!ringed || !tries.length) for (const side of [1, -1] as const) {
     const [r, s] = [port(from, side), port(to, side)], out = (side === 1 ? Math.max(r.x, s.x) : Math.min(r.x, s.x)) + side * 86
     tries.push([[r, { x: out, y: r.y }, { x: out, y: s.y }, s]])
     // A plain mark is narrow: first level past the title, then around.
@@ -215,7 +287,7 @@ export function way(from: Site, to: Site, others: Site[], kind: 'curve' | 'trail
     tries.push([straight(r, { x, y: r.y }), [{ x, y: r.y }, { x: turn, y: r.y }, { x: turn, y: s.y }, { x, y: s.y }], straight({ x, y: s.y }, s)])
   }
   const [up, low] = from.y < to.y ? [from, to] : [to, from], head = boxesOf(low).mark.y0 - 4, foot = boxesOf(up).plate.y1 + 8
-  if (head - foot > 30) { const down: Piece = [{ x: up.x, y: foot }, { x: up.x, y: foot + (head - foot) * 0.6 }, { x: low.x, y: head - (head - foot) * 0.6 }, { x: low.x, y: head }]; tries.push([up === from ? down : (down.reverse() as Piece)]) }
+  if (!ringed && head - foot > 30) { const down: Piece = [{ x: up.x, y: foot }, { x: up.x, y: foot + (head - foot) * 0.6 }, { x: low.x, y: head - (head - foot) * 0.6 }, { x: low.x, y: head }]; tries.push([up === from ? down : (down.reverse() as Piece)]) }
   const length = (t: Piece[]) => t.reduce((n, z) => n + Math.hypot(z[3].x - z[0].x, z[3].y - z[0].y) + Math.abs(z[1].x - z[0].x) * 0.1, 0)
   let best: { pieces: Piece[]; hits: number; cost: number } | undefined
   for (const pieces of tries) {

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { countOf } from '../../shared/loops'
 import { progressOf } from '../../shared/model'
 import { stateOf, type Page } from '../../shared/journeys'
 import { act } from '../bridge'
@@ -22,7 +23,7 @@ export function Journeys({ pages, at, narrow, fresh, onGo }: { pages: Page[]; at
   const t = useWords(), [open, setOpen] = useState(false), [naming, setNaming] = useState(false)
   const news = (p: Page) => p.board.nodes.some(n => fresh.has(n.id)) ? <em className="newdot" /> : null, canName = !pages[at]?.board.isExample
   const name = (p: Page) => p.title ?? `${t.journey} ${pages.indexOf(p) + 1}`
-  const done = (p: Page) => { const all = p.board.nodes.filter(n => n.state !== 'skipped' && n.type !== 'finding'); return t.ofDone(all.filter(n => n.state === 'done').length, all.length) }
+  const done = (p: Page) => { const c = countOf(p.board); return t.ofDone(c.done, c.all) }
   const said = (p: Page) => { const s = stateOf(p.board.nodes); return `${name(p)}. ${done(p)}${s === 'waiting' || s === 'working' ? `. ${t.states[s]}` : ''}` }
   const page = pages[at]!
   const field = naming && <NameField value={name(page)} max={40} label={t.rename} onSave={title => act({ type: 'edit', edit: { do: 'journey-title', journey: page.id, title } })} onDone={() => setNaming(false)} />

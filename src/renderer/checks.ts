@@ -21,6 +21,16 @@ function linesOverSteps(): Issue[] {
   return out.slice(0, 6)
 }
 
+/** The words in the middle of a ring, where a step on the ring lies over them. */
+function ringWordsHidden(): Issue[] {
+  const plates = [...document.querySelectorAll<HTMLElement>('.world .node .plate')].map(e => e.getBoundingClientRect())
+  return [...document.querySelectorAll<HTMLElement>('.world .ringwords')].flatMap(w => {
+    const loop = w.parentElement?.querySelector<HTMLElement>('[data-target]')?.dataset.target ?? 'loop'
+    const hit = [...w.querySelectorAll<HTMLElement>('.ringword, .ringnumber, .ringgoal, .ringnext, .ringtags > span')].some(e => { const r = e.getBoundingClientRect(); return plates.some(p => Math.min(r.right, p.right) - Math.max(r.left, p.left) > 3 && Math.min(r.bottom, p.bottom) - Math.max(r.top, p.top) > 3) })
+    return hit ? [{ level: 'fix' as const, where: loop, text: 'A step lies over the words in the middle of this ring. Shorten `until`, `every` or the scores.' }] : []
+  })
+}
+
 /** Problems only a drawing shows: text that does not fit, things on top of each other, a sealed scene that never came up. */
 export function lookForProblems(): Issue[] {
   const out: Issue[] = []
@@ -28,12 +38,12 @@ export function lookForProblems(): Issue[] {
     if (!el.offsetParent) continue
     if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 3) out.push({ level: 'fix', where: el.closest<HTMLElement>('[data-target]')?.dataset.target ?? 'text', text: `"${el.textContent}" is cut off. Shorten it.` })
   }
-  for (const img of document.querySelectorAll<HTMLImageElement>('.picture, .partpic, .ground, .drawn')) if (img.complete && !img.naturalWidth) out.push({ level: 'fix', where: img.closest<HTMLElement>('[data-target]')?.dataset.target ?? (img.className === 'ground' ? 'look.ground' : 'look.backdrop'), text: 'This SVG does not draw. Close every tag, quote every attribute and give it a viewBox.' })
+  for (const img of document.querySelectorAll<HTMLImageElement>('.picture, .partpic, .ground, .drawn, .ringart')) if (img.complete && !img.naturalWidth) out.push({ level: 'fix', where: img.closest<HTMLElement>('[data-target]')?.dataset.target ?? (img.className === 'ground' ? 'look.ground' : 'look.backdrop'), text: 'This SVG does not draw. Close every tag, quote every attribute and give it a viewBox.' })
   for (const el of document.querySelectorAll<HTMLElement>('.linklabel, .zone span, .parttitle, .plate, .badge')) {
     const s = getComputedStyle(el), [text, under] = [hex(s.color), hex(s.backgroundColor)]
     if (text && under && contrast(text, under) < 3) { out.push({ level: 'fix', where: el.textContent || 'label', text: 'This label can hardly be read on its background. Change the palette.' }); break }
   }
-  out.push(...linesOverSteps())
+  out.push(...linesOverSteps(), ...ringWordsHidden())
   const solid = [...document.querySelectorAll<HTMLElement>('.scenestage [data-solid]')].map(e => ({ id: e.dataset.solid!, r: e.getBoundingClientRect() }))
   solid.forEach((a, i) => solid.slice(i + 1).forEach(b => {
     if (a.r.left < b.r.right - 2 && b.r.left < a.r.right - 2 && a.r.top < b.r.bottom - 2 && b.r.top < a.r.bottom - 2) out.push({ level: 'fix', where: `${a.id}, ${b.id}`, text: 'These overlap on screen.' })

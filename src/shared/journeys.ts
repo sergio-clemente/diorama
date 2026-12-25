@@ -1,4 +1,5 @@
 import { SMALL, groupsOf, layoutNodes } from './layout'
+import { loopOf, roundOf } from './loops'
 import type { Board, BoardNode, Journey, Note, Stop } from './types'
 
 /** One journey, cut out as a board of its own: only its steps, lines, tracks and stops. */
@@ -62,7 +63,8 @@ export function settleJourneys(b: Board, before: Board): { board: Board; lost: s
 export function stopsBy(b: Board, story: Stop[] = b.story): string[] {
   const { journeys, of } = homes(b)
   const inside = new Map(b.nodes.flatMap(n => (n.scene ? [[n.scene, of.get(n.id)!] as [string, string]] : [])))
-  const sure = story.map(s => (s.journey && journeys.some(j => j.id === s.journey) ? s.journey : undefined) ?? of.get(s.node ?? '') ?? of.get(s.frame?.[0] ?? '') ?? inside.get(s.scene ?? ''))
+  const ring = (id?: string) => b.loops?.find(l => l.id === id)?.steps[0]
+  const sure = story.map(s => (s.journey && journeys.some(j => j.id === s.journey) ? s.journey : undefined) ?? of.get(s.node ?? ring(s.loop) ?? '') ?? of.get(s.frame?.[0] ?? '') ?? inside.get(s.scene ?? ''))
   return sure.map((j, i) => j ?? sure.slice(i).find(Boolean) ?? sure.slice(0, i).findLast(Boolean) ?? journeys[0]?.id ?? '')
 }
 
@@ -76,7 +78,7 @@ export function pagesOf(b: Board): Page[] {
     const { ground, ...look } = b.look, land = j.ground ?? (i === 0 ? ground : undefined)
     return {
       id: j.id, title: j.title,
-      board: { ...b, look: land ? { ...look, ground: land } : look, nodes, edges: b.edges.filter(e => ids.has(e.from) && ids.has(e.to)), tracks: b.tracks.filter(t => used.has(t.id)), story: b.story.filter((_, k) => stops[k] === j.id) },
+      board: { ...b, look: land ? { ...look, ground: land } : look, nodes, ...(b.loops ? { loops: b.loops.filter(l => l.steps.some(s => ids.has(s))) } : {}), edges: b.edges.filter(e => ids.has(e.from) && ids.has(e.to)), tracks: b.tracks.filter(t => used.has(t.id)), story: b.story.filter((_, k) => stops[k] === j.id) },
     }
   })
 }
@@ -107,12 +109,20 @@ export function stateOf(nodes: BoardNode[]): 'waiting' | 'working' | 'done' | 'p
 export function storyOf(b: Board, many: boolean): Stop[] {
   if (b.story.length >= (many ? Math.min(3, b.nodes.length) : 1)) return b.story
   const at = layoutNodes(b), from = (x: string, y: string) => at.get(x)!.col - at.get(y)!.col || at.get(x)!.row - at.get(y)!.row
-  return walk(b, from).map(n => ({ id: n.id, title: n.title, node: n.id, ...(n.text ? { say: n.text } : {}), ...b.story.find(s => s.node === n.id), chapter: b.tracks.find(t => t.id === n.track)?.title }))
+  const told = new Set<string>()
+  return walk(b, from).flatMap<Stop>(n => {
+    const l = loopOf(b, n.id), own = { id: n.id, title: n.title, node: n.id, ...(n.text ? { say: n.text } : {}), ...b.story.find(s => s.node === n.id), ...(b.tracks.some(t => t.id === n.track) ? { chapter: b.tracks.find(t => t.id === n.track)!.title } : {}) }
+    // A loop is told once, as a whole, before its steps.
+    if (!l || told.has(l.id) || l.steps.length < 2) return [own]
+    told.add(l.id)
+    return [{ id: `loop-${l.id}`, title: l.title ?? `${l.word ?? 'Round'} ${roundOf(l)}`, loop: l.id, ...(own.chapter ? { chapter: own.chapter } : {}) }, own]
+  })
 }
 /** The notes beside a stop: about the parts its scene lights up, or about its step. */
-export function notesAt(b: Board, on: { scene?: string | undefined; step?: number | undefined; node?: string | undefined; picked?: string | undefined }): Note[] {
+export function notesAt(b: Board, on: { scene?: string | undefined; step?: number | undefined; node?: string | undefined; loop?: string | undefined; picked?: string | undefined }): Note[] {
   const scene = on.scene ? b.scenes[on.scene] : undefined
-  if (!scene) return on.node ? b.notes.filter(n => n.on === on.node).slice(-3) : []
+  const about = on.node ?? on.loop
+  if (!scene) return about ? b.notes.filter(n => n.on === about).slice(-3) : []
   const step = scene.steps?.[on.step ?? 0], part = (n: Note) => n.on.slice(scene.id.length + 1)
   return b.notes.filter(n => n.on.startsWith(`${scene.id}:`) && (!scene.steps?.length || step?.focus?.includes(part(n)) || on.picked === part(n))).slice(0, 3)
 }

@@ -5,16 +5,20 @@ import { progressOf } from '../../shared/model'
 import type { Board } from '../../shared/types'
 import { useWords } from '../strings'
 import { Icon } from '../ui/icons'
-import { boxOf, drawn, linesOf, placesOf } from './World'
+import { COL, layoutPlan, rowOf } from '../../shared/layout'
+import { countOf } from '../../shared/loops'
+import { colorOf } from './Ring'
+import { drawn, frameOf, linesOf, placesOf } from './World'
 
 /** A journey seen from far away: its way, its drawings, and what is done. */
 function Far({ board }: { board: Board }) {
-  const places = useMemo(() => placesOf(board), [board.nodes, board.edges]), lines = useMemo(() => linesOf(board, places), [board.nodes, board.edges, places])
-  const b = boxOf([...places.values()]), byId = new Map(board.nodes.map(n => [n.id, n]))
+  const places = useMemo(() => placesOf(board), [board.nodes, board.edges, board.loops]), lines = useMemo(() => linesOf(board, places), [board.nodes, board.edges, places])
+  const b = frameOf(board), byId = new Map(board.nodes.map(n => [n.id, n]))
   const color = (track?: string) => board.tracks.find(x => x.id === track)?.color ?? board.look.palette.accent
   return (
     <svg viewBox={`${b.x} ${b.y - 30} ${b.w} ${b.h + 20}`} aria-hidden="true">
       {board.look.ground && <image href={drawn(board.look.ground.svg)} x={board.look.ground.at.col * 244} y={board.look.ground.at.row * 176} width={board.look.ground.size.cols * 244} height={board.look.ground.size.rows * 176} />}
+      {layoutPlan(board).rings.map(g => <g key={g.loop.id} transform={`translate(${g.col * COL} ${g.row * rowOf(board)})`}><circle r={g.r} fill="var(--surface)" fillOpacity=".5" stroke={colorOf(board, g.loop)} strokeWidth="15" />{g.loop.steps.length > 1 && <path d="M-26 -34A43 43 0 1 1 -43 4M-26 -58V-32H-52" fill="none" stroke={colorOf(board, g.loop)} strokeWidth="12" strokeLinecap="round" strokeLinejoin="round" />}</g>)}
       {lines.map(e => <path key={e.id} d={e.d} fill="none" stroke={color(e.track ?? byId.get(e.to)!.track)} strokeWidth="11" strokeLinecap="round" opacity={byId.get(e.from)!.state === 'done' ? 1 : 0.42} />)}
       {board.nodes.map(n => {
         const p = places.get(n.id)!, r = n.type === 'milestone' ? 34 : 26
@@ -33,13 +37,13 @@ export function Atlas({ pages, current, onGo }: { pages: Page[]; current?: strin
   return (
     <div className="atlas" data-few={pages.length < 4} data-scroll>
       {pages.map((p, i) => {
-        const nodes = p.board.nodes, state = stateOf(nodes), all = nodes.filter(n => n.state !== 'skipped' && n.type !== 'finding'), done = all.filter(n => n.state === 'done').length
+        const nodes = p.board.nodes, state = stateOf(nodes), { done, all } = countOf(p.board)
         const about = nodes.find(n => n.state === 'waiting') ?? nodes.find(n => n.state === 'working') ?? nodes.find(n => n.state === 'planned')
         return (
           <button key={p.id} className="panel land-card" aria-current={p.id === current || undefined} onClick={() => onGo(p.id)}>
             <span className="far-map"><Far board={p.board} /></span>
             <span className="land-words">
-              <b>{p.title ?? `${t.journey} ${i + 1}`}</b><em>{t.ofDone(done, all.length)}</em>
+              <b>{p.title ?? `${t.journey} ${i + 1}`}</b><em>{t.ofDone(done, all)}</em>
               <span className="meter"><i style={{ transform: `scaleX(${progressOf(p.board)})` }} /></span>
               <small data-state={state}>{state === 'done' ? t.allDone : about ? `${about.state === 'planned' ? t.upNext : t.states[about.state]}: ${about.title}` : ''}</small>
             </span>

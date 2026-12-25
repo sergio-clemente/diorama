@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { newsSince, type Beat, type News } from '../../shared/history'
-import { progressOf } from '../../shared/model'
+import { countOf, loopOf } from '../../shared/loops'
 import type { Page } from '../../shared/journeys'
 import type { Board } from '../../shared/types'
 import { useWords } from '../strings'
@@ -17,14 +17,14 @@ export function Replay({ board, shown, beats, at, onChange, onClose }: { board: 
     const id = setTimeout(() => onChange(at.i >= last ? { ...at, playing: false } : { ...at, i: at.i + 1 }), at.i < 0 ? 700 : beats.length > 40 ? 650 : 1250)
     return () => clearTimeout(id)
   }, [at])
-  const count = shown.nodes.filter(n => n.state !== 'skipped' && n.type !== 'finding'), done = count.filter(n => n.state === 'done').length
-  const names = beat?.what.map(w => { const n = board.nodes.find(x => x.id === w.node); return n && `${n.title}: ${w.kind === 'state' || (w.kind === 'added' && w.state !== 'planned') ? t.states[w.state!] : t.news[w.kind as 'added']}` }).filter(Boolean) ?? []
+  const { done, all, share } = countOf(shown)
+  const names = beat?.what.map(w => { const n = board.nodes.find(x => x.id === w.node), l = w.kind === 'round' ? loopOf(board, w.node) : undefined; if (l) { const r = l.past.find(x => x.n === w.n); return `${t.roundOver(l.word ?? t.round, w.n ?? 0)}${r?.score ? `: ${r.score}` : ''}` } return n && `${n.title}: ${w.kind === 'state' || (w.kind === 'added' && w.state !== 'planned') ? t.states[w.state!] : t.news[w.kind as 'added']}` }).filter(Boolean) ?? []
   return (
     <section className="panel strip replay" aria-label={t.replay}>
       <button className="iconbutton" onClick={() => onChange(at.playing ? { ...at, playing: false } : { ...at, i: at.i >= last ? -1 : at.i, playing: true })} aria-label={at.playing ? t.stopPlay : t.play} title={at.playing ? t.stopPlay : t.play}><Icon name={at.playing ? 'pause' : 'play'} /></button>
       <div className="past">
-        <p aria-live="polite"><b>{beat ? when(beat.at, t.lang === 'pt') : t.beginning}</b><span>{names.slice(0, 2).join(', ')}{names.length > 2 ? ` ${t.andMore(names.length - 2)}` : ''}</span><em>{t.ofDone(done, count.length)}</em></p>
-        <input type="range" min={0} max={beats.length} value={at.i + 1} onChange={e => onChange({ ...at, i: Number(e.target.value) - 1, playing: false })} aria-label={t.replay} aria-valuetext={beat ? when(beat.at, t.lang === 'pt') : t.beginning} style={{ '--at': `${((at.i + 1) / Math.max(1, beats.length)) * 100}%`, '--done': progressOf(shown) } as React.CSSProperties} />
+        <p aria-live="polite"><b>{beat ? when(beat.at, t.lang === 'pt') : t.beginning}</b><span>{names.slice(0, 2).join(', ')}{names.length > 2 ? ` ${t.andMore(names.length - 2)}` : ''}</span><em>{t.ofDone(done, all)}</em></p>
+        <input type="range" min={0} max={beats.length} value={at.i + 1} onChange={e => onChange({ ...at, i: Number(e.target.value) - 1, playing: false })} aria-label={t.replay} aria-valuetext={beat ? when(beat.at, t.lang === 'pt') : t.beginning} style={{ '--at': `${((at.i + 1) / Math.max(1, beats.length)) * 100}%`, '--done': share } as React.CSSProperties} />
       </div>
       <button className="button" onClick={onClose}>{t.backToNow}</button>
     </section>

@@ -21,7 +21,8 @@ look: {
   edge: transit (rails) | curve | thread (pin to pin, for note) | trail (footpath),
   traveller: train | dot | none,
   backdrop: [ layers, far to near ],
-  ground: { svg, at: { col, row }, size: { cols, rows } }
+  ground: { svg, at: { col, row }, size: { cols, rows } },
+  ring: { line, marks, tags, gate, fill, ink }     how loops are drawn; left out, it follows `edge`
 }
 each backdrop layer names its kind:
 { kind: "sky", colors: [top … bottom] }
@@ -36,6 +37,8 @@ Every layer takes `depth` (0 far and still, 1 moves with the map) and `opacity`.
 
 - `ground` is a drawing the plan stands on: an island, a floor plan, a workbench. It lies on the same grid as the steps (a cell is 244 by 176) and moves with them. Leave it plain where the signs and paths go.
 - A step's `picture` takes the place of its mark: a small `<svg viewBox="0 0 138 100">`, standing on the bottom edge. Its title hangs right under it and the lines meet it at its feet, left and right, so keep the drawing inside the box and put no words in it. The bottom right corner (30 by 30) belongs to the state badge. It waits in grey and gains its colours when the work begins. Give one to every step or to none, all drawn by one hand: same line, same light, same few colours. Parts of a map or flow scene take a `picture` too (118 by 78).
+- **A loop's ring belongs to the same world as everything else.** By itself it follows `edge`: rails with a signal (transit), a road with a barrier (curve), thread wound once more for each round (thread), a footpath with a gate (trail). Change any part when the place has something better: `line` road, rails, path, thread or none; `marks` arrows, footprints or none; `tags` (what earlier rounds are written on) cards, stones or papers; `gate` barrier, signal, gate or none; `fill` a colour inside the ring, such as a lake, with `ink` for the words on it (4.5:1).
+- A single loop can have your own drawing under it: `art`, one `<svg viewBox="0 0 400 400">` whose middle is the ring's middle and in which the ring runs at radius 150. A mill wheel, a clock face, a running track, a pond. Keep the inner 110 plain, for the round and the goal. `spin: true` turns it slowly while a step is worked on. With `ring: { line: "none" }` your drawing is the ring; let it show which way it goes round, clockwise.
 - `surface` holds text: panels, plates. `ink` is its text, `muted` its quiet text (both 4.5:1 on it). `onSky` is text straight on the backdrop (3:1 on every sky colour but the last).
 - `accent` is for the one thing to look at now. `part` colours the pictures inside scenes.
 - Backdrop colours sit close to each other. The plan is the loudest thing on the board.

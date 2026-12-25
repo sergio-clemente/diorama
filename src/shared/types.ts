@@ -4,8 +4,8 @@ export const STATES = ['planned', 'working', 'waiting', 'blocked', 'done', 'fail
 export type NodeState = (typeof STATES)[number]
 export const NODE_TYPES = ['step', 'milestone', 'decision', 'question', 'finding', 'output'] as const
 export type NodeType = (typeof NODE_TYPES)[number]
-/** The atlas (all journeys) and the decisions are there by themselves, when there is something to show. */
-export const VIEWS = ['overview', 'presentation', 'atlas', 'timeline', 'agents', 'decisions'] as const
+/** The atlas (all journeys), the calendar and the decisions are there by themselves, when there is something to show. */
+export const VIEWS = ['overview', 'presentation', 'atlas', 'timeline', 'agents', 'calendar', 'decisions'] as const
 export type ViewId = (typeof VIEWS)[number]
 
 export const FONTS = {
@@ -36,6 +36,19 @@ export type BackdropLayer = { depth?: number; opacity?: number } & (
 )
 
 export interface Ground { svg: string; at: { col: number; row: number }; size: { cols: number; rows: number } }
+/** How rings are drawn. What is left out follows the look's lines. */
+export interface RingLook {
+  /** road, rails, a path, or thread wound once more for each round; none leaves it to the agent's own drawing. */
+  line?: 'road' | 'rails' | 'path' | 'thread' | 'none'
+  marks?: 'arrows' | 'footprints' | 'none'
+  /** What earlier rounds are written on. */
+  tags?: 'cards' | 'stones' | 'papers'
+  /** What stands in the way out until the goal is met. */
+  gate?: 'barrier' | 'signal' | 'gate' | 'none'
+  /** The colour inside the ring and of the words on it. Left out, the backdrop shows through. */
+  fill?: string
+  ink?: string
+}
 export interface Look {
   name: string
   palette: {
@@ -57,6 +70,7 @@ export interface Look {
   edge: 'transit' | 'curve' | 'thread' | 'trail'
   traveller: 'train' | 'dot' | 'none'
   corner: number
+  ring?: RingLook
   backdrop: BackdropLayer[]
   /** A drawing the plan stands on. It lies on the same grid as the steps and moves with them. */
   ground?: Ground
@@ -108,8 +122,52 @@ export interface BoardNode {
   /** When an agent last said anything about it. */
   saidAt?: number
   results?: Result[]
+  /** The day, or the day and time, it is to be ready. */
+  due?: number
   /** What this was chosen over, and why not. */
   rejected?: { title: string; why?: string }[]
+}
+
+/** One time through a loop, once it is over. */
+export interface Round {
+  n: number
+  /** When it ended, and when its first step began. */
+  at: number
+  from?: number
+  /** The result in a word or two, for its tag: "7 of 10". */
+  score?: string
+  result?: string
+  /** Why there was another. */
+  why?: string
+  ok?: boolean
+  steps?: Record<string, { state: NodeState; from?: number; to?: number }>
+}
+/** Steps that are gone through again and again: until a goal is met, a number of times, or by the clock. Drawn as a ring. */
+export interface Loop {
+  id: string
+  title?: string | undefined
+  /** In the order they come round. */
+  steps: string[]
+  until?: string
+  times?: number
+  /** The rhythm in words ("Every morning"), and as a gap ("1d") to tell the coming runs from. */
+  every?: string
+  gap?: string
+  next?: number
+  /** After this day it no longer runs. */
+  last?: number
+  /** What one time through is called here: Round, Night, Sprint. */
+  word?: string
+  past: Round[]
+  /** The goal is met. */
+  done?: boolean
+  /** The middle of the ring on the grid. */
+  at?: { col: number; row: number } | undefined
+  /** The person put it there. */
+  held?: boolean | undefined
+  /** The agent's own drawing under the ring, and whether it turns while a step is worked on. */
+  art?: string
+  spin?: boolean
 }
 
 /** What a step produced. Pictures are copies kept beside the board (`/results/<board>/<name>`); a file is only named, and shown in its folder. */
@@ -120,7 +178,7 @@ export type Result = { id: string; title: string } & (
 )
 
 /** Something that happened to a step, kept so that the board can be seen as it was. */
-export interface Moment { at: number; node: string; kind: 'added' | 'state' | 'scene' | 'result'; was?: NodeState; state?: NodeState }
+export interface Moment { at: number; node: string; kind: 'added' | 'state' | 'scene' | 'result' | 'round'; /** The round that ended. */ n?: number; was?: NodeState; state?: NodeState }
 
 export interface BoardEdge { id: string; from: string; to: string; track?: string; label?: string }
 
@@ -146,6 +204,8 @@ export interface Stop {
   node?: string
   scene?: string
   step?: number
+  /** The ring to show, with how its rounds went. */
+  loop?: string
   /** Nodes to frame together. */
   frame?: string[]
 }
@@ -249,6 +309,7 @@ export interface Board {
   tracks: Track[]
   nodes: BoardNode[]
   edges: BoardEdge[]
+  loops?: Loop[]
   notes: Note[]
   story: Stop[]
   scenes: Record<string, Scene>
@@ -286,7 +347,7 @@ export interface ShelfItem { id: string; title: string; live: boolean; progress:
 /** What the renderer is told to do once (camera moves, view changes). */
 export type StageCommand =
   | { do: 'view'; view: ViewId }
-  | { do: 'go'; journey?: string; node?: string; scene?: string; step?: number; fit?: true; zoom?: number }
+  | { do: 'go'; journey?: string; node?: string; loop?: string; scene?: string; step?: number; fit?: true; zoom?: number }
   | { do: 'stop'; stop: string }
   | { do: 'play'; on: boolean }
   /** The person is back: show what changed since. */

@@ -24,13 +24,16 @@ import { Inspector, Margin, Progress, Shelf, Strip, type StripItem } from './ui/
 import { useSounds } from './ui/sounds'
 import { useVoice } from './ui/voice'
 import { AgentsView, TimelineView, useNow } from './views/Lists'
-import { MiniMap, World, boxOf, placesOf } from './views/World'
+import { MiniMap, World, boxOf, frameOf, placesOf, ringBox } from './views/World'
+import { CalendarView, LoopPanel, RoundRow } from './ui/Loops'
+import { countOf, hasDates } from '../shared/loops'
 
 const STATE_COLORS = { planned: '#8E95B8', working: '#1F74D1', waiting: '#C26A00', blocked: '#A2456B', done: '#14806A', failed: '#C22F3D', skipped: '#7B8099' }
 export function varsOf(look: Look): React.CSSProperties {
   const p = look.palette
   return {
-    '--surface': p.surface, '--ink': p.ink, '--muted': p.muted, '--on-sky': p.onSky, ...(luminance(p.onSky) < 0.3 ? { '--tag': p.surface, '--rest': p.surface, '--rest-line': p.muted, '--veil': p.surface } : { '--tag': p.onSky, '--rest': `color-mix(in srgb, ${p.ink} 62%, transparent)`, '--rest-line': p.surface, '--veil': p.ink }), '--accent': p.accent, '--part': p.part ?? p.accent, '--on-accent': inkOn(p.accent, p.ink, p.surface), '--corner': `${look.corner}px`, '--pace': look.pace ?? 1,
+    '--surface': p.surface, '--ink': p.ink, '--muted': p.muted, '--on-sky': p.onSky, ...(luminance(p.onSky) < 0.3 ? { '--tag': p.surface, '--rest': p.surface, '--rest-solid': p.surface, '--rest-line': p.muted, '--veil': p.surface } : { '--tag': p.onSky, '--rest': `color-mix(in srgb, ${p.ink} 62%, transparent)`, '--rest-solid': `color-mix(in srgb, ${p.ink} 86%, ${p.onSky})`, '--rest-line': p.surface, '--veil': p.ink }), '--accent': p.accent, '--part': p.part ?? p.accent, '--on-accent': inkOn(p.accent, p.ink, p.surface), '--corner': `${look.corner}px`, '--pace': look.pace ?? 1,
+    ...(look.ring?.fill || look.ground ? { '--ring-fill': look.ring?.fill ?? p.surface } : {}), ...(look.ring?.ink ? { '--ring-ink': look.ring.ink } : {}),
     '--display': `${FONTS[look.type.display]}, system-ui, sans-serif`, '--body': `${FONTS[look.type.body]}, system-ui, sans-serif`,
     ...Object.fromEntries(STATES.map(s => [`--state-${s}`, p.states?.[s] ?? STATE_COLORS[s]])),
   } as React.CSSProperties
@@ -84,8 +87,8 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
   const freeScene = !!scene && !(presenting && byStop && stack.length === 1)
   const step = steps[index]
   const caption = freeScene ? { title: step?.title ?? scene.title, say: step?.text ?? scene.text } : presenting ? { title: current?.title, say: current?.say } : null
-  const notes = board && (scene || presenting) ? notesAt(board, scene ? { scene: scene.id, step: index, picked } : { node: current?.node }) : []
-  const hasPages = many && !freeScene && !['agents', 'atlas', 'decisions'].includes(view), bar = hasPages ? 46 : 0
+  const notes = board && (scene || presenting) ? notesAt(board, scene ? { scene: scene.id, step: index, picked } : { node: current?.node ?? current?.loop }) : []
+  const hasPages = many && !freeScene && !['agents', 'atlas', 'calendar', 'decisions'].includes(view), bar = hasPages ? 46 : 0
   const hasStrip = presenting || !!replay || (freeScene && steps.length > 1)
   const inset: Inset = {
     left: caption && !narrow ? 430 : 36, right: (notes.length && !narrow ? 340 : 36) + (!scene && !presenting && selected && !narrow ? 380 : 0),
@@ -99,7 +102,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
   roomRef.current = room
   const fit = useCallback((quick?: boolean) => {
     const b = boardRef.current; if (!b) return
-    const v = cam.frame(boxOf([...placesOf(b).values()]), roomRef.current)
+    const v = cam.frame(frameOf(b), roomRef.current)
     if (quick) cam.set(v); else void cam.fly(v)
     cam.touched = false
   }, [cam])
@@ -127,7 +130,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
 
   // A board that opens, or whose plan grows before anyone touched the camera, is shown whole.
   useEffect(() => { setStack(only?.scene ? [{ scene: only.scene }] : []); setSelected(undefined); setStop(0); setIndex(0); setReplay(undefined); setArranging(false); setSince(undefined); setViewing(undefined); stops.current.clear(); if (only?.stop === undefined) requestAnimationFrame(() => fit(true)) }, [whole?.id])
-  useEffect(() => { if (!cam.touched && !presenting) fit(!board?.nodes.length || isCheck) }, [board?.nodes.length, size.w, size.h, room.left, room.right, room.bottom])
+  useEffect(() => { if (!cam.touched && !presenting) fit(!board?.nodes.length || isCheck) }, [board?.nodes.length, board?.loops?.length, size.w, size.h, room.left, room.right, room.bottom])
   useEffect(() => { const f = () => setSize({ w: innerWidth, h: innerHeight }); addEventListener('resize', f); return () => removeEventListener('resize', f) }, [])
 
   /** The stop each journey was left at. */
@@ -142,10 +145,11 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
       setByStop(true); setIndex(s.step ?? 0)
     } else {
       setStack([]); setByStop(false)
-      const ids = s.frame?.length ? s.frame : s.node ? [s.node] : []
+      const ids = s.frame?.length ? s.frame : s.node ? [s.node] : [], round = s.loop && boardRef.current ? ringBox(boardRef.current, s.loop) : undefined
       const w = { ...insetRef.current, left: innerWidth < 980 ? 36 : 440, right: innerWidth < 980 ? 36 : 340, bottom: innerWidth < 980 ? 320 : 150 }
-      if (ids.length) goNode(ids, w)
-      else { const b = boardRef.current!; void cam.fly(cam.frame(boxOf([...placesOf(b).values()]), { ...w, right: 50 })) }
+      if (round) { void cam.fly(cam.frame(round, w, 1.1)); cam.touched = true }
+      else if (ids.length) goNode(ids, w)
+      else { const b = boardRef.current!; void cam.fly(cam.frame(frameOf(b), { ...w, right: 50 })) }
     }
   }, [story, goNode, cam, page?.id])
   const change = useCallback((v: ViewId) => {
@@ -154,7 +158,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
     if (v === 'overview') fit()
   }, [fit])
   useEffect(() => {
-    if (only?.stop === -1) { setStack([]); cam.set(cam.frame(boxOf([...placesOf(boardRef.current!).values()]), { left: 440, right: 50, top: 72, bottom: 60 })) }
+    if (only?.stop === -1) { setStack([]); cam.set(cam.frame(frameOf(boardRef.current!), { left: 440, right: 50, top: 72, bottom: 60 })) }
     else if (presenting) goStop(only ? only.stop ?? 0 : stop)
   }, [presenting])
 
@@ -189,6 +193,11 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
   }, [whole?.id, page?.id])
   const homeOf = (node?: string) => pages.find(p => p.board.nodes.some(n => n.id === node))?.id
   const select = (id: string) => turn(homeOf(id), () => { setSelected(id); setStack([]); setView('overview'); reveal(id) })
+  const selectLoop = (id: string) => turn(homeOf(whole?.loops?.find(l => l.id === id)?.steps[0]), () => {
+    setSelected(`loop:${id}`); setStack([]); setView('overview')
+    const box = boardRef.current && ringBox(boardRef.current, id)
+    if (box && innerWidth >= 980 && (cam.toScreen({ x: box.x + box.w, y: 0 }).x > cam.width - 400 || cam.toScreen({ x: box.x, y: 0 }).x < 10)) { void cam.fly(cam.frame(box, { left: 40, right: 420, top: roomRef.current.top, bottom: 60 }, Math.max(0.8, cam.view.k)), 0.45); cam.touched = true }
+  })
   const goStep = useCallback((i: number) => { here.current.index = Math.max(0, Math.min(steps.length - 1, i)); setIndex(here.current.index) }, [steps.length])
   const move = useCallback((d: number) => {
     if (freeScene) goStep(here.current.index + d)
@@ -211,6 +220,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
     if (c.do === 'go') {
       const there = c.node ?? whole?.nodes.find(n => n.scene === c.scene && c.scene)?.id
       if (c.scene && board?.scenes[c.scene]) turn(homeOf(there), () => { open({ scene: c.scene!, from: c.node ? centerOf(c.node) : undefined }); setIndex(c.step ?? 0) })
+      else if (c.loop && whole?.loops?.some(l => l.id === c.loop)) turn(homeOf(whole.loops.find(l => l.id === c.loop)!.steps[0]), () => { setStack([]); const b = boardRef.current && ringBox(boardRef.current, c.loop!); if (b) { void cam.fly(cam.frame(b, roomRef.current, c.zoom ?? 1.1)); cam.touched = true } })
       else if (c.node) turn(homeOf(c.node), () => { setStack([]); goNode([c.node!], insetRef.current, c.zoom ?? 1.25) })
       else if (c.journey && c.journey !== page?.id) turn(c.journey)
       else if (c.fit || c.journey) { setStack([]); if (presenting) goStop(0); else fit() }
@@ -243,7 +253,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
     if (i >= 0) turn(home!.id, () => live.current.goStop(i))
   }, [follow, liveNode, presenting])
 
-  const views: ViewId[] = ['overview', 'presentation', ...(many ? ['atlas' as const] : []), ...(whole?.views ?? []), ...(whole && choicesOf(whole).length ? ['decisions' as const] : [])]
+  const views: ViewId[] = ['overview', 'presentation', ...(many ? ['atlas' as const] : []), ...(whole?.views ?? []), ...(whole && hasDates(whole) ? ['calendar' as const] : []), ...(whole && choicesOf(whole).length ? ['decisions' as const] : [])]
   // A page with nothing left to show is left.
   useEffect(() => { if (view === 'atlas' && !many) change('overview') }, [view, many])
   const press = useRef((_: KeyboardEvent) => {})
@@ -265,7 +275,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
     if (['ArrowRight', 'PageDown', 'ArrowLeft', 'PageUp'].includes(e.key) && (freeScene || presenting)) { e.preventDefault(); setPlaying(false); setFollow(false); move(e.key === 'ArrowRight' || e.key === 'PageDown' ? 1 : -1) }
     else if (e.key === 'f' || e.key === '0') fit()
     else if (e.key === '/') { e.preventDefault(); setFinding(true) }
-    else if (/^[1-6]$/.test(e.key) && views[Number(e.key) - 1]) change(views[Number(e.key) - 1]!)
+    else if (/^[1-7]$/.test(e.key) && views[Number(e.key) - 1]) change(views[Number(e.key) - 1]!)
     else if (e.key === '+' || e.key === '=') cam.zoomAt(innerWidth / 2, innerHeight / 2, 1.2)
     else if (e.key === '-') cam.zoomAt(innerWidth / 2, innerHeight / 2, 1 / 1.2)
   }
@@ -283,8 +293,9 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
   const startReplay = (from: number) => { setSelected(undefined); setArranging(false); setSince(undefined); setReplay({ since: from, i: -1, playing: true }); if (!cam.touched) fit() }
   if (!board || !whole || !shown) return <Words.Provider value={t}><div className="app empty" style={varsOf(EMPTY)}><div className="titlebar" /><div className="hello"><h1>{t.noBoards}</h1><p>{t.noBoardsText}</p></div></div></Words.Provider>
   const { look } = whole, progress = progressOf(whole), full = size.h >= screen.height - 2
-  const node = board.nodes.find(n => n.id === selected)
-  const stripItems: StripItem[] = freeScene ? steps.map((s, i) => ({ id: String(i), title: s.title })) : story.map(s => { const n = board.nodes.find(x => x.id === s.node); return { id: s.id, title: s.title, chapter: s.chapter, color: board.tracks.find(x => x.id === n?.track)?.color, state: n?.state } })
+  const node = board.nodes.find(n => n.id === selected), loop = selected?.startsWith('loop:') ? board.loops?.find(l => `loop:${l.id}` === selected) : undefined
+  const round = presenting && !scene && current?.loop ? board.loops?.find(l => l.id === current.loop) : undefined
+  const stripItems: StripItem[] = freeScene ? steps.map((s, i) => ({ id: String(i), title: s.title })) : story.map(s => { const n = board.nodes.find(x => x.id === s.node); return { id: s.id, title: s.title, chapter: s.chapter, color: board.tracks.find(x => x.id === (n?.track ?? board.nodes.find(y => y.id === board.loops?.find(l => l.id === s.loop)?.steps[0])?.track))?.color, state: n?.state } })
   const inSight = narrow ? 2 : 5, tabs = views.slice(0, inSight), folded = views.slice(inSight)
   const pickedPart = scene && (scene.kind === 'map' || scene.kind === 'flow') ? scene.parts.find(p => p.id === picked) : undefined
 
@@ -294,7 +305,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
       <Backdrop layers={look.backdrop} cam={cam} progress={progress} />
       <header className="titlebar"><b className="boardname">{board.title}</b></header>
       <main>
-        <h2>{n?.title ?? t.ofDone(whole.nodes.filter(x => x.state === 'done').length, whole.nodes.length)}</h2>
+        <h2>{n?.title ?? t.ofDone(countOf(whole).done, countOf(whole).all)}</h2>
         <p>{n ? n.now ?? t.states[n.state] : t.idle}</p>
         <div className="meter"><i style={{ transform: `scaleX(${progress})` }} /></div>
         <button className="button" onClick={() => act({ type: 'mini', on: false })}><Icon name="full" />{t.restore}</button>
@@ -306,7 +317,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
   // For a picture: the map or the scene, with nothing of the interface.
   if (only?.bare) return <Words.Provider value={t}><div className="app bare" style={varsOf(look)} data-view={view} data-inside={!!scene} data-caption={only.bare === 'plain'} data-look={look.node} data-face={look.type.display}>
     <Backdrop layers={look.backdrop} cam={cam} progress={progress} />
-    <World board={board} cam={cam} highlight={only.stop !== undefined && only.stop >= 0 && current?.node && !scene ? [current.node, ...(current.frame ?? [])] : []} fade={!!scene} onSelect={() => undefined} onOpen={() => undefined} />
+    <World board={board} cam={cam} highlight={only.stop !== undefined && only.stop >= 0 && !scene ? lightOf(board, current) : []} fade={!!scene} onSelect={() => undefined} onOpen={() => undefined} />
     {top && scene && <SceneStage board={board} opened={top} index={index} inset={inset} picked={undefined} onPick={() => undefined} onOpen={() => undefined} />}
     {only.bare === 'titled' && <header className="name"><h1>{whole.title}</h1>{many && page?.title && <p>{page.title}</p>}</header>}
   </div></Words.Provider>
@@ -315,9 +326,10 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
     <Words.Provider value={t}>
       <div className={`app ${full && presenting && idle ? 'idle' : ''} ${narrow ? 'narrow' : ''}`} style={varsOf(look)} data-view={view} data-pages={hasPages} data-arranging={arranging} data-inside={!!scene} data-caption={!!caption?.title} data-look={look.node} data-face={look.type.display}>
         <Backdrop layers={look.backdrop} cam={cam} progress={progress} />
-        {(view === 'overview' || presenting) && <World key={page?.id} from={turned.current.way} board={shown} fresh={fresh} doubts={doubts} {...(arranging ? { onPlace: (id: string, to: { col: number; row: number }) => act({ type: 'edit', edit: { do: 'place', node: id, at: to } }), onNoRoom: () => setToast({ text: t.noRoom, n: Date.now() }) } : {})} cam={cam} selected={selected} highlight={presenting && current?.node && !scene ? [current.node, ...(current.frame ?? [])] : highlight} fade={!!scene} onSelect={id => { if (presenting) { const i = story.findIndex(s => s.node === id); if (i >= 0) goStop(i) } else select(id) }} onOpen={(id, from) => { const n = board.nodes.find(x => x.id === id); if (n?.scene) open({ scene: n.scene, from }) }} />}
+        {(view === 'overview' || presenting) && <World key={page?.id} from={turned.current.way} board={shown} fresh={fresh} doubts={doubts} {...(arranging ? { onPlace: (id: string, to: { col: number; row: number }) => act({ type: 'edit', edit: { do: 'place', node: id, at: to } }), onNoRoom: () => setToast({ text: t.noRoom, n: Date.now() }) } : {})} cam={cam} selected={selected} onLoop={id => { const i = presenting ? story.findIndex(s => s.loop === id) : -1; if (i >= 0) goStop(i); else if (!presenting) selectLoop(id) }} highlight={presenting && !scene && lightOf(board, current).length ? lightOf(board, current) : highlight} fade={!!scene} onSelect={id => { if (presenting) { const i = story.findIndex(s => s.node === id); if (i >= 0) goStop(i) } else select(id) }} onOpen={(id, from) => { const n = board.nodes.find(x => x.id === id); if (n?.scene) open({ scene: n.scene, from }) }} />}
         {view === 'timeline' && <TimelineView board={board} onSelect={select} />}
         {view === 'atlas' && <Atlas pages={pages} current={page?.id} onGo={id => { if (id === page?.id) change('overview'); else { turn(id, () => undefined); setView('overview') } }} />}
+        {view === 'calendar' && <CalendarView board={whole} now={Date.now()} onSelect={select} onLoop={selectLoop} />}
         {view === 'decisions' && <Decisions board={whole} onSelect={select} />}
         {view === 'agents' && <AgentsView board={whole} onSelect={select} />}
         {top && scene && <SceneStage key={`${stack.length}-${top.scene}`} board={board} opened={top} index={index} inset={inset} picked={picked} onPick={id => setPicked(id === picked ? undefined : id)} onOpen={o => open(o, true)} {...(onProblem ? { onProblem } : {})} />}
@@ -341,6 +353,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
           <button className="button" onClick={back}><Icon name="left" />{stack.length > 1 ? board.scenes[stack.at(-2)!.scene]?.title ?? t.back : presenting ? current?.title ?? t.back : t.overview}</button>
         </nav>}
         {caption?.title && <section className="caption" key={`${top?.scene ?? ''}-${freeScene ? index : stop}`}><h1>{caption.title}</h1>{caption.say && <p>{caption.say}</p>}
+          {round && round.past.length > 0 && <ul className="rounds">{round.past.slice(-4).map(r => <RoundRow key={r.n} board={board} loop={round} round={r} short />)}</ul>}
           {pickedPart?.text && <p className="partnote"><b>{pickedPart.title}. </b>{pickedPart.text}</p>}
           {presenting && !scene && current?.node && board.nodes.find(n => n.id === current.node)?.scene && board.scenes[board.nodes.find(n => n.id === current.node)!.scene!] && <button className="button" onClick={() => open({ scene: board.nodes.find(n => n.id === current.node)!.scene!, from: centerOf(current.node!) })}><Icon name="inside" />{t.openScene}</button>}
           {presenting && !freeScene && picturesOf(board.nodes.find(n => n.id === current?.node)).length > 0 && <button className="button" onClick={() => setViewing({ node: current!.node!, i: 0 })}><Icon name="picture" />{t.seeResults(picturesOf(board.nodes.find(n => n.id === current!.node)).length)}</button>}
@@ -356,9 +369,10 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
             : !stage.hidden.includes('progress') && <Progress board={board} doubts={doubts} onSelect={select} />}
           <div className="corner">
             {key && <ul className="panel key">{STATES.map(s => <li key={s} data-state={s}><i><Icon name={STATE_ICON[s]} size={13} /></i>{t.states[s]}</li>)}</ul>}
-            {!stage.hidden.includes('minimap') && !narrow && !node && <div className="panel map"><MiniMap board={board} cam={cam} /></div>}
-            {!node && <div className="row">{!stage.hidden.includes('legend') && <button className="button" title={t.key} aria-pressed={key} onClick={() => setKey(!key)}><Icon name="key" />{t.key}</button>}{beats.length > 1 && <button className="button" title={t.replay} onClick={() => startReplay(0)}><Icon name="replay" />{t.replay}</button>}{!board.isExample && <button className="button" title={t.arrange} aria-pressed={arranging} onClick={() => setArranging(!arranging)}><Icon name="move" />{t.arrange}</button>}<button className="button" title={t.fit} onClick={() => fit()}><Icon name="fit" />{t.fit}</button></div>}
+            {!stage.hidden.includes('minimap') && !narrow && !node && !loop && <div className="panel map"><MiniMap board={board} cam={cam} /></div>}
+            {!node && !loop && <div className="row">{!stage.hidden.includes('legend') && <button className="button" title={t.key} aria-pressed={key} onClick={() => setKey(!key)}><Icon name="key" />{t.key}</button>}{beats.length > 1 && <button className="button" title={t.replay} onClick={() => startReplay(0)}><Icon name="replay" />{t.replay}</button>}{!board.isExample && <button className="button" title={t.arrange} aria-pressed={arranging} onClick={() => setArranging(!arranging)}><Icon name="move" />{t.arrange}</button>}<button className="button" title={t.fit} onClick={() => fit()}><Icon name="fit" />{t.fit}</button></div>}
           </div>
+          {loop && <LoopPanel board={board} loop={loop} onClose={() => setSelected(undefined)} onSelect={select} />}
           {node && <Inspector board={board} pages={pages} doubt={doubts.get(node.id)} node={node} onView={i => setViewing({ node: node.id, i })} onClose={() => setSelected(undefined)} onOpen={() => open({ scene: node.scene!, from: centerOf(node.id) })} />}
         </>}
         {!board.nodes.length && <div className="hello"><h1>{t.emptyTitle}</h1><p>{t.emptyText}</p></div>}
@@ -374,6 +388,8 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: Omit<Dra
   )
 }
 const NOTHING: ReadonlySet<string> = new Set()
+/** What a stop is about, on the map. */
+const lightOf = (b: Board, s: Board['story'][number] | undefined): string[] => (s?.loop ? b.loops?.find(l => l.id === s.loop)?.steps ?? [] : s?.node ? [s.node, ...(s.frame ?? [])] : [])
 const EMPTY: Look = { name: '', palette: { surface: '#FFFFFF', ink: '#17324A', muted: '#52687A', onSky: '#17324A', accent: '#C2452D' }, type: { display: 'hanken', body: 'hanken' }, node: 'card', edge: 'curve', traveller: 'none', corner: 14, backdrop: [] }
 function centerOf(node: string): { x: number; y: number } | undefined {
   const r = document.querySelector(`[data-node="${CSS.escape(node)}"] .mark`)?.getBoundingClientRect()

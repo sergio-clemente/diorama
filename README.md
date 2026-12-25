@@ -18,6 +18,10 @@ See what Claude is planning and doing, as a living illustrated map. Diorama is a
 
 ![A festival plan as an island, each step a landmark](docs/island.png)
 
+**Work that goes round is drawn round.** A loop shows the round it is in, what ends it, and how the earlier rounds went. The ring belongs to the board's world: a road, rails, wound thread, a path round a lake, or Claude's own drawing.
+
+![A bakery baking the same bread again until nine of ten people like it, drawn as a ring](docs/loop.png)
+
 ## Install
 
 In Claude Code in a terminal:

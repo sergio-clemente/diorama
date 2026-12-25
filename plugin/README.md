@@ -6,6 +6,8 @@ A living picture of what Claude is planning and doing. Type `/diorama` and a win
 - **Presentation** walks you through it stop by stop, with Claude's notes in the margin. Use the arrow keys, or press play.
 - **Journeys** keep separate work apart. When a board has more than one, each has its own page, map and presentation. Pick one from the signs at the top left, or press `Shift` with the left or right arrow.
 - **Atlas** shows every journey at once, and **Decisions** gathers what was chosen, why, and what was not. They appear by themselves when there is something to show.
+- **Loops** show work that goes round: a ring with the round it is in, what ends it, and how the earlier rounds went. Press the middle to read about each one.
+- **Calendar** shows due dates, runs that repeat and what came of them. It appears when the plan has dates. Diorama only shows them: it starts nothing, and hears of a run only while its window is open.
 - **Scenes** open inside a step and explain it: how services talk to each other, what is in a file tree, what changes for the people who use it. You can go inside a part of a scene, too.
 - **Since you last looked.** When you come back, the board shows which steps changed and can play back how it happened. **Replay** goes through the whole work.
 - **It stays honest.** A step that says "Working" while nobody works on it is marked, and Claude is reminded to say how it stands.
@@ -26,7 +28,7 @@ Closed the window? The **Open Diorama board** button above the message box bring
 
 In the window: drag to move, scroll to zoom, `1` overview, `2` presentation, `F` see everything, `/` or `Ctrl+F` find a step, `Esc` back, `F11` full screen, `Ctrl+Shift+M` small window, `Ctrl+Shift+R` put the interface back to normal.
 
-The shelf (the button at the top left) keeps your boards: rename them, put them away or delete them there. Three examples are on it: a software project as a night transit map, a study as a naturalist’s journal, and a festival as an island.
+The shelf (the button at the top left) keeps your boards: rename them, put them away or delete them there. Four examples are on it: a software project as a night transit map, a study as a naturalist’s journal, a festival as an island, and a bakery that tries its bread again until people like it.
 
 You can ask Claude to change the window too: "put it on my second screen", "make it bigger", "hide the mini-map", "calmer colours".
 

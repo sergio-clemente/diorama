@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { progressOf } from '../../shared/model'
+import { countOf, isLate } from '../../shared/loops'
 import type { Board, BoardNode, Feedback, FeedbackKind, Note, ShelfItem } from '../../shared/types'
 import { act } from '../bridge'
-import { useWords } from '../strings'
+import { useWords, whenText } from '../strings'
 import { NameField, Title } from './Editable'
 import { Icon, STATE_ICON } from './icons'
 import { Results } from './Results'
@@ -51,6 +51,7 @@ export function Inspector({ board, node, pages, doubt, onClose, onOpen, onView }
       <p className="stateline" data-state={node.state}><Icon name={STATE_ICON[node.state]} size={15} />{t.states[node.state]}{node.by ? `, ${node.by}` : ''}</p>
       <Title key={node.id} value={node.title} max={90} onSave={board.isExample ? undefined : title => act({ type: 'edit', edit: { do: 'title', node: node.id, title } })} />
       {doubt && <p className="doubt">{doubt}</p>}
+      {node.due !== undefined && <p className={isLate(node, Date.now()) && !board.isExample ? 'doubt' : 'quiet'}>{t.due}: {whenText(node.due, t.lang)}</p>}
       {node.now && <p className="nowline">{node.now}</p>}
       {node.text && <p>{node.text}</p>}
       {node.items && <ul className="items">{node.items.map((i, k) => <li key={k} data-done={!!i.done}><Icon name={i.done ? 'check' : 'dot'} size={15} />{i.text}</li>)}</ul>}
@@ -72,13 +73,14 @@ export function Inspector({ board, node, pages, doubt, onClose, onOpen, onView }
 
 export function Progress({ board, doubts, onSelect }: { board: Board; doubts: ReadonlyMap<string, string>; onSelect: (id: string) => void }) {
   const t = useWords()
-  const count = board.nodes.filter(n => n.state !== 'skipped' && n.type !== 'finding'), done = count.filter(n => n.state === 'done').length
+  const { done, all, going, share } = countOf(board)
   const now = board.nodes.filter(n => n.state === 'working' && !['idle', 'stopped'].includes(doubts.get(`${n.id} why`) ?? '')), waiting = board.feedback.filter(f => f.state === 'queued' && f.kind !== 'edit')
   const paused = [...board.feedback].reverse().find(f => f.kind === 'pause' || f.kind === 'resume')?.kind === 'pause'
   return (
     <section className="panel progress">
-      <div className="count"><b>{t.ofDone(done, count.length)}</b>{board.live && !board.isExample && <button className="textbutton" onClick={() => act({ type: 'feedback', kind: paused ? 'resume' : 'pause', text: '' })}><Icon name={paused ? 'play' : 'pause'} size={14} />{paused ? t.resume : t.pause}</button>}</div>
-      <div className="meter" role="progressbar" aria-valuenow={Math.round(progressOf(board) * 100)} aria-valuemin={0} aria-valuemax={100}><i style={{ transform: `scaleX(${progressOf(board)})` }} /></div>
+      <div className="count"><b>{t.ofDone(done, all)}</b>{board.live && !board.isExample && <button className="textbutton" onClick={() => act({ type: 'feedback', kind: paused ? 'resume' : 'pause', text: '' })}><Icon name={paused ? 'play' : 'pause'} size={14} />{paused ? t.resume : t.pause}</button>}</div>
+      <div className="meter" role="progressbar" aria-valuenow={Math.round(share * 100)} aria-valuemin={0} aria-valuemax={100}><i style={{ transform: `scaleX(${share})` }} /></div>
+      {going > 0 && <p className="quiet">{t.going(going)}</p>}
       {now.length ? <ul>{now.slice(0, 4).map(n => <li key={n.id}><button onClick={() => onSelect(n.id)} style={{ '--track': board.tracks.find(x => x.id === n.track)?.color ?? 'var(--accent)' } as React.CSSProperties}><i /><span><b>{n.title}</b>{(doubts.get(n.id) ?? n.now) && <small>{doubts.get(n.id) ?? n.now}</small>}</span></button></li>)}</ul> : <p className="quiet">{t.idle}</p>}
       {waiting.length > 0 && !board.isExample && <div className="waiting">
         <small>{!board.live ? t.notLiveHint : board.busy ? t.waitsPause : t.waitsSend}</small>

@@ -22,11 +22,12 @@ const parts = {
   walk: async ({ page, shot, wait }) => { await open(page, 'bell'); await wait(700); await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight'); await wait(1300); await shot('i-walk') },
   papers: s => each(s, ['fair', 'counts', 'paper', 'town']),
   isleSheets: s => each(s, ['ferry', 'food', 'power', 'tickets']),
+  bakery: async ({ page, shot, wait }) => { await wait(700); await shot('b-overview'); await page.click('.ringwords'); await wait(900); await shot('b-rounds'); await present(page, 1); await wait(1300); await shot('b-stop') },
   isleNarrow: async ({ page, shot, wait }) => { await wait(400); await shot('i-narrow'); await present(page, 2); await wait(1300); await shot('i-narrow-present') },
   narrow: async ({ page, shot, wait }) => { await wait(400); await shot('narrow'); await present(page, 3); await wait(1300); await shot('narrow-present') },
 }
 /** Parts that look at another board than the first. */
-const boards = { journal: 'example-journal', meadow: 'example-journal', web: 'example-journal', isle: 'example-island', wind: 'example-island', walk: 'example-island', papers: 'example-journal', isleSheets: 'example-island', isleNarrow: 'example-island' }
+const boards = { journal: 'example-journal', meadow: 'example-journal', web: 'example-journal', isle: 'example-island', wind: 'example-island', walk: 'example-island', papers: 'example-journal', bakery: 'example-bakery', isleSheets: 'example-island', isleNarrow: 'example-island' }
 const which = process.argv[2]
 if (which) {
   const s = await start({ ...(/narrow/i.test(which) ? { size: [760, 860] } : {}), env: boards[which] ? { DIORAMA_BOARD: boards[which] } : {} })

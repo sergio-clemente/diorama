@@ -266,6 +266,51 @@ const parts = {
     await s.page.evaluate(() => { const far = SpeechSynthesis.prototype.getVoices().slice(0, 1); SpeechSynthesis.prototype.getVoices = () => far })
     await s.page.keyboard.press('Escape'); await s.page.mouse.click(700, 560); await s.page.keyboard.press('2'); await s.until(async () => /no voice for this language/.test(await s.page.locator('.toast').innerText().catch(() => '')), 'silence is explained'); assert.equal((await said()).length, 2, 'and nothing is sent away')
   },
+  async loops(s) {
+    const text = q => s.page.locator(q).first().innerText(), look = { tracks: [{ id: 'a', title: 'Bread', color: '#C93A5E' }] }
+    const nodes = [{ id: 'pick', title: 'Pick a recipe', state: 'done', track: 'a' }, ...[['bake', 'Bake a batch'], ['taste', 'Let ten people taste'], ['adjust', 'Change the recipe']].map(([id, title]) => ({ id, title, track: 'a' })), { id: 'open', title: 'Open the shop', type: 'milestone', track: 'a', due: '2031-03-15' }]
+    const edges = [{ from: 'pick', to: 'bake' }, { from: 'bake', to: 'taste' }, { from: 'taste', to: 'adjust' }, { from: 'adjust', to: 'bake' }, { from: 'taste', to: 'open' }]
+    // Without a loop the circle is found, and the answer says how to draw it.
+    let r = await s.call('board', { title: 'A bread people come back for', ...look, nodes, edges })
+    assert.match(r.text, /bake, taste, adjust: These steps lead back to each other/)
+    r = await s.call('board', { loops: [{ id: 'try', title: 'Bake and taste', steps: ['bake', 'taste', 'adjust'], until: 'nine of ten like it' }], story: [{ title: 'A bread worth the walk', say: 'What we want.' }, { title: 'Round after round', loop: 'try', say: 'Each batch is a little better than the last.' }] })
+    assert.doesNotMatch(r.text, /To fix/, r.text)
+    await s.page.waitForSelector('.loopring'); assert.equal(await s.page.locator('.world .lines g').count(), 2, 'only the ways in and out are lines')
+    const up = (...updates) => s.call('update', { updates }), done = (id, next) => up({ node: id, state: 'done' }, ...(next ? [{ node: next, state: 'working' }] : []))
+    await up({ node: 'bake', state: 'working' }); await done('bake', 'taste'); await done('taste', 'adjust')
+    r = await s.call('update', { updates: [{ node: 'adjust', state: 'done' }], rounds: [{ loop: 'try', score: '5 of 10', ok: false, result: 'Half found it too dry.', why: 'More water, less salt.' }] }); assert.equal(r.text, 'Noted.')
+    await s.until(async () => (await text('.ringnumber')) === '2', 'the second round'); assert.equal(await text('[data-node=bake] small'), 'Planned')
+    await up({ node: 'bake', state: 'working', now: 'Batch two is rising' }); await done('bake', 'taste'); await done('taste', 'adjust'); await done('adjust')
+    // Beginning again without a word is a new round all the same, and Claude is asked about the last.
+    r = await up({ node: 'bake', state: 'working' }); assert.match(r.text, /Round 3 has begun. Say how the last one went/)
+    await s.call('update', { rounds: [{ loop: 'try', round: 2, score: '7 of 10', ok: false, result: 'Better, but the crust is soft.' }] }); await done('bake', 'taste')
+    await s.until(async () => (await text('.ringnumber')) === '3' && (await s.page.locator('.ringtags > span').count()) === 2, 'two rounds remembered')
+    assert.match(await text('.count'), /1 of 3 done/, 'a loop is one thing to do'); await s.wait(900); await s.shot('loops-map')
+    // The panel.
+    await s.page.click('.ringwords'); await s.wait(700); assert.match(await text('.looppanel'), /5 of 10[\s\S]*Why another: More water/); await s.shot('loops-panel')
+    await s.listen(); await s.page.click('text=Stop after this round'); r = await up({ node: 'taste', state: 'working', progress: 0.5 }); assert.match(r.text, /on the loop "Bake and taste" \(loop try\): Stop after this round/)
+    await s.page.keyboard.press('Escape'); await s.page.waitForSelector('.looppanel', { state: 'detached' })
+    // The presentation tells the loop as a whole.
+    await s.page.keyboard.press('2'); await s.page.keyboard.press('ArrowRight'); await s.wait(1300); assert.match(await text('.caption'), /Round 1\s*5 of 10/); await s.shot('loops-stop')
+    // The goal is met: the way out opens, and what was not needed is left out.
+    await s.page.keyboard.press('1'); await s.call('update', { updates: [{ node: 'taste', state: 'done' }], rounds: [{ loop: 'try', score: '9 of 10', done: true }] })
+    await s.until(async () => /Done in 3 rounds/.test(await text('.ringgoal')), 'done'); assert.equal(await text('[data-node=adjust] small'), 'Skipped'); assert.match(await text('.count'), /2 of 3 done/); await s.wait(700); await s.shot('loops-done')
+    // The whole ring moves under the hand, and comes back.
+    await s.page.click('text=Arrange'); const at = async id => { const b = await s.page.locator(`[data-node=${id}] .plate`).boundingBox(); return [b.x, b.y] }, was = [await at('bake'), await at('taste')], b = await s.page.locator('[data-node=bake] .plate').boundingBox()
+    await s.page.mouse.move(b.x + 40, b.y + 12); await s.page.mouse.down(); await s.page.mouse.move(b.x + 60, b.y + 60, { steps: 3 }); await s.page.mouse.move(b.x + 40, b.y + 190, { steps: 5 }); await s.page.mouse.up(); await s.wait(400)
+    const is = [await at('bake'), await at('taste')]; assert.ok(is[0][1] - was[0][1] > 60 && near(is[0][1] - was[0][1], is[1][1] - was[1][1]), `the ring moved as one: ${was} to ${is}`)
+    r = await s.call('board', { loops: [{ id: 'try', at: { col: 9, row: 9 } }] }); await s.wait(200); assert.ok(near((await at('bake'))[1], is[0][1]), 'and stays where the person put it')
+    await s.page.keyboard.press('Control+z'); await s.wait(300); await s.page.keyboard.press('Escape')
+    // Schedules, and the calendar that comes with them.
+    const day = n => { const d = new Date(); d.setDate(d.getDate() + n); d.setHours(9, 0, 0, 0); return d.getTime() }
+    r = await s.call('board', { nodes: [{ id: 'ovens', title: 'Check the ovens', track: 'a' }], loops: [{ id: 'morning', title: 'Oven check', steps: ['ovens'], every: 'Every morning', gap: '1d', next: day(0) - 3_600_000 * 24 }] }); assert.doesNotMatch(r.text, /To fix/, r.text)
+    await s.until(async () => /No news since yesterday/.test(await text('.ringnext')), 'a run nobody told us of'); assert.match(await text('.progress'), /1 keeps running/)
+    await s.call('update', { rounds: [{ loop: 'morning', score: 'Fine', result: 'All three in range.' }] }); await s.until(async () => /^Next: /.test(await text('.ringnext')), 'the next run'); await s.wait(700); await s.shot('loops-week')
+    await s.page.click('[role=tab]:has-text("Calendar")'); await s.wait(300); assert.ok(await s.page.locator('.days button').count() > 2, 'runs on the days'); await s.shot('loops-calendar')
+    // Going back through it, round by round.
+    await s.page.keyboard.press('1'); await s.page.click('text=Replay'); await s.until(async () => /Round 1 is over: 5 of 10/.test(await s.page.locator('.replay').innerText()), 'the round in the replay'); assert.equal(await text('.ringnumber'), '2')
+    await s.call('board', { views: ['timeline'] }); await s.page.keyboard.press('Escape'); await s.page.keyboard.press('3'); await s.wait(300); assert.ok(await s.page.locator('.lane i.before').count() >= 6, 'every round has its bar')
+  },
   async sealed(s) {
     await s.call('board', small)
     const html = `<p>x</p><script>(async()=>{const out=[];

@@ -293,7 +293,7 @@ async function checkPages(id: string, pages: Page[], shot = false): Promise<Chec
   return { issues: all.flatMap(r => r.issues).filter(i => { const k = `${i.where}|${i.text}`; return !seen.has(k) && !!seen.add(k) }), ...(all[0]?.image ? { image: all[0].image } : {}) }
 }
 /** What a page draws, to tell whether a change touched it. */
-const drawnOn = (p: Page): string => JSON.stringify([p.board.look.ground, p.board.nodes.map(n => [n.id, n.title, n.type, n.track, n.picture, n.at]), p.board.edges])
+const drawnOn = (p: Page): string => JSON.stringify([p.board.look.ground, p.board.nodes.map(n => [n.id, n.title, n.type, n.track, n.picture, n.at]), p.board.edges, p.board.loops?.map(l => [l.id, l.steps, l.until, l.times, l.every, l.word, l.at, l.art])])
 
 async function control(id: string, input: Record<string, unknown>): Promise<Reply> {
   const asked = input.asked === true
@@ -317,7 +317,7 @@ async function control(id: string, input: Record<string, unknown>): Promise<Repl
   push()
   await new Promise(r => setTimeout(r, 60))
   if (typeof input.view === 'string') { command({ do: 'view', view: input.view as ViewId }); did.push(`view ${input.view}`) }
-  if (typeof input.go === 'object' && input.go) { command({ do: 'go', ...go }); did.push(go.journey ? `journey ${String(go.journey)}` : 'camera') }
+  if (typeof input.go === 'object' && input.go) { command({ do: 'go', ...go }); did.push(go.loop ? `loop ${String(go.loop)}` : go.journey ? `journey ${String(go.journey)}` : 'camera') }
   if (typeof input.stop === 'string') { command({ do: 'stop', stop: input.stop }); did.push(`stop ${input.stop}`) }
   if (typeof input.play === 'boolean') { command({ do: 'play', on: input.play }); did.push(input.play ? 'playing' : 'paused') }
   if (Array.isArray(input.highlight)) { command({ do: 'highlight', nodes: input.highlight.map(String) }); did.push('highlight') }
@@ -380,7 +380,7 @@ const handlers = {
         break
       }
       case 'update': {
-        const r = applyUpdate(b, Array.isArray(input.updates) ? (input.updates as Record<string, unknown>[]) : [], by, now)
+        const r = applyUpdate(b, Array.isArray(input.updates) ? (input.updates as Record<string, unknown>[]) : [], by, now, Array.isArray(input.rounds) ? (input.rounds as Record<string, unknown>[]) : [])
         r.board = withResults(r.board, input.updates, x => slug(x.node), r.issues)
         const replies = new Map((Array.isArray(input.feedback) ? (input.feedback as Record<string, unknown>[]) : []).map(f => [String(f.id), typeof f.reply === 'string' ? f.reply.slice(0, 400) : '']))
         const next = { ...r.board, feedback: r.board.feedback.map(f => (replies.has(f.id) ? { ...f, state: 'done' as const, ...(replies.get(f.id) ? { reply: replies.get(f.id)! } : {}) } : f)) }

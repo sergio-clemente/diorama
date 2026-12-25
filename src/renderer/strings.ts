@@ -1,8 +1,21 @@
 import { createContext, useContext } from 'react'
+import { isDay } from '../shared/loops'
 import type { NodeState } from '../shared/types'
+
+/** A moment in words: "today, 09:00", "Friday, 09:00", "15 January". Short, for the edge of a ring: "Fri", "15 Jan". */
+export function whenText(at: number, lang: string, how: 'long' | 'short' = 'long'): string {
+  const to = lang === 'pt' ? 'pt-BR' : undefined, d = new Date(at), day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), off = Math.round((day(d) - day(new Date())) / 86_400_000)
+  const year = d.getFullYear() === new Date().getFullYear() || Math.abs(off) < 90 ? {} : { year: 'numeric' as const }
+  if (how === 'short') return (off === 0 && !isDay(at) ? d.toLocaleTimeString(to, { hour: '2-digit', minute: '2-digit' }) : Math.abs(off) < 7 ? d.toLocaleDateString(to, { weekday: 'short' }) : d.toLocaleDateString(to, { day: 'numeric', month: 'short' })).replace('.', '')
+  const name = Math.abs(off) < 2 ? new Intl.RelativeTimeFormat(lang === 'pt' ? 'pt-BR' : 'en', { numeric: 'auto' }).format(off, 'day') : off > 0 && off < 7 ? d.toLocaleDateString(to, { weekday: 'long' }) : d.toLocaleDateString(to, { day: 'numeric', month: 'long', ...year })
+  return isDay(at) ? name : `${name}, ${d.toLocaleTimeString(to, { hour: '2-digit', minute: '2-digit' })}`
+}
 
 const en = {
   lang: 'en',
+  loop: 'Loop', round: 'Round', rounds: 'Rounds', until: (x: string) => `Until ${x}`, ofTimes: (n: number) => `of ${n}`, doneAfter: (n: number) => (n === 1 ? 'Done in 1 round' : `Done in ${n} rounds`), roundOver: (w: string, n: number) => `${w} ${n} is over`, noNewsSince: 'No news since', whyAgain: 'Why another',
+  going: (n: number) => (n === 1 ? '1 keeps running' : `${n} keep running`), stopAfter: 'Stop after this round', stopWords: 'Stop after this round.', underWay: 'Under way', noRounds: 'No round is over yet.',
+  calendar: 'Calendar', due: 'Due', late: 'Past its date', prevMonth: 'Earlier month', nextMonth: 'Later month', today: 'Today', nothingOn: 'Nothing is planned this month.',
   saveAs: 'Save as', asPicture: 'Picture of this journey', asPdf: 'Presentation, as a PDF', asPage: 'Web page to share', sound: 'Sound', voice: 'Read aloud', sounds: 'Soft sounds', noVoice: 'This computer has no voice for this language. Your system settings can add one.',
   results: 'Results', enlarge: 'Enlarge', inFolder: 'Show in its folder', seeResults: (n: number) => (n === 1 ? 'See the result' : `See ${n} results`), slideCompare: 'Slide between before and after',
   boardMenu: 'This board', looks: 'Looks', saveLook: 'Save this look', lookName: 'Name of the look', notOnExample: 'Examples keep their own look',
@@ -12,7 +25,7 @@ const en = {
   putAway: 'Put away', takeOut: 'Put back on the shelf', awayBoards: (n: number) => `Put away (${n})`, remove: 'Delete', removeAsk: 'Delete this board? It goes to the recycle bin.', cancel: 'Cancel',
   replay: 'Replay', beginning: 'Before it began', backToNow: 'Back to now', watchIt: 'Watch it happen', andMore: (n: number) => `and ${n} more`,
   sinceTitle: 'Since you last looked', sinceText: (n: number, m: number) => `${n === 1 ? '1 step has' : `${n} steps have`} news from the last ${m < 90 ? `${m} min` : m < 2880 ? `${Math.round(m / 60)} hours` : `${Math.round(m / 1440)} days`}.`,
-  news: { added: 'New step', scene: 'New drawing', result: 'New result', state: '' },
+  news: { added: 'New step', scene: 'New drawing', result: 'New result', round: 'New round', state: '' },
   doubts: { idle: 'Paused', left: 'Waiting for a check', parts: 'All parts done', answered: 'You answered', stopped: 'Stopped', quiet: 'No news' } as Record<string, string>, quietFor: (m: number) => `No news for ${m} min`,
   rename: 'Rename', arrange: 'Arrange', arranging: 'Drag a step where you want it, or select it and press the arrow keys.', finish: 'Done', noRoom: 'There is no room there', newJourney: 'New journey', loose: 'Other steps',
   overview: 'Overview', presentation: 'Presentation', timeline: 'Timeline', agents: 'Agents',
@@ -31,6 +44,9 @@ const en = {
 }
 const pt: typeof en = {
   lang: 'pt',
+  loop: 'Ciclo', round: 'Rodada', rounds: 'Rodadas', until: x => `Até ${x}`, ofTimes: n => `de ${n}`, doneAfter: n => (n === 1 ? 'Concluído em 1 rodada' : `Concluído em ${n} rodadas`), roundOver: (w, n) => `${w} ${n} terminou`, noNewsSince: 'Sem notícias desde', whyAgain: 'Por que mais uma',
+  going: n => (n === 1 ? '1 continua sempre' : `${n} continuam sempre`), stopAfter: 'Parar depois desta rodada', stopWords: 'Pare depois desta rodada.', underWay: 'Em andamento', noRounds: 'Nenhuma rodada terminou ainda.',
+  calendar: 'Calendário', due: 'Prazo', late: 'Passou da data', prevMonth: 'Mês anterior', nextMonth: 'Mês seguinte', today: 'Hoje', nothingOn: 'Nada planejado para este mês.',
   saveAs: 'Salvar como', asPicture: 'Imagem desta jornada', asPdf: 'Apresentação em PDF', asPage: 'Página web para compartilhar', sound: 'Som', voice: 'Ler em voz alta', sounds: 'Sons suaves', noVoice: 'Este computador não tem voz para este idioma. As configurações do sistema podem adicionar uma.',
   results: 'Resultados', enlarge: 'Ampliar', inFolder: 'Mostrar na pasta', seeResults: n => (n === 1 ? 'Ver o resultado' : `Ver ${n} resultados`), slideCompare: 'Deslizar entre antes e depois',
   boardMenu: 'Este quadro', looks: 'Aparências', saveLook: 'Guardar esta aparência', lookName: 'Nome da aparência', notOnExample: 'Os exemplos mantêm a própria aparência',
@@ -40,7 +56,7 @@ const pt: typeof en = {
   putAway: 'Arquivar', takeOut: 'Devolver à estante', awayBoards: n => `Arquivados (${n})`, remove: 'Excluir', removeAsk: 'Excluir este quadro? Ele vai para a lixeira.', cancel: 'Cancelar',
   replay: 'Replay', beginning: 'Antes de começar', backToNow: 'Voltar ao agora', watchIt: 'Ver acontecer', andMore: n => `e mais ${n}`,
   sinceTitle: 'Desde a sua última visita', sinceText: (n, m) => `${n === 1 ? '1 etapa tem' : `${n} etapas têm`} novidades ${m < 90 ? `dos últimos ${m} min` : m < 2880 ? `das últimas ${Math.round(m / 60)} horas` : `dos últimos ${Math.round(m / 1440)} dias`}.`,
-  news: { added: 'Etapa nova', scene: 'Desenho novo', result: 'Resultado novo', state: '' },
+  news: { added: 'Etapa nova', scene: 'Desenho novo', result: 'Resultado novo', round: 'Rodada nova', state: '' },
   doubts: { idle: 'Em pausa', left: 'Falta conferir', parts: 'Todas as partes prontas', answered: 'Você respondeu', stopped: 'Parado', quiet: 'Sem notícias' }, quietFor: m => `Sem notícias há ${m} min`,
   rename: 'Renomear', arrange: 'Organizar', arranging: 'Arraste uma etapa para onde quiser, ou selecione-a e use as setas.', finish: 'Pronto', noRoom: 'Não há espaço ali', newJourney: 'Nova jornada', loose: 'Outras etapas',
   overview: 'Visão geral', presentation: 'Apresentação', timeline: 'Linha do tempo', agents: 'Agentes',

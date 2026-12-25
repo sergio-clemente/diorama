@@ -1,9 +1,10 @@
 import { contrast, isHex } from './color'
-import { PLATE, layoutNodes, layoutParts, overlaps, rowOf } from './layout'
+import { MOST, PLATE, layoutParts, layoutPlan, overlaps, ringClashes, rowOf } from './layout'
+import { circles, countOf, endRound, hasEnded, isGap, loopOf, readTime, roundOf, type RoundWords } from './loops'
 import { pagesOf, settleJourneys, stopsBy } from './journeys'
 import {
   FONTS, NODE_TYPES, NOTE_KINDS, PART_KINDS, SCENE_KINDS, STATES,
-  type AgentOnBoard, type Board, type BoardNode, type Feedback, type Ground, type Issue, type Journey, type Look, type NodeState, type Note, type Result, type Scene, type Stop, type ViewId,
+  type AgentOnBoard, type Board, type BoardNode, type Feedback, type Ground, type Issue, type Journey, type Look, type Loop, type NodeState, type Note, type Result, type RingLook, type Round, type Scene, type Stop, type ViewId,
 } from './types'
 
 type Raw = Record<string, unknown>
@@ -39,11 +40,7 @@ export function newBoard(title: string, now: number, id = `${slug(title) ?? 'boa
   }
 }
 
-export function progressOf(b: Pick<Board, 'nodes'>): number {
-  const all = b.nodes.filter(n => n.state !== 'skipped' && n.type !== 'finding')
-  if (!all.length) return 0
-  return all.reduce((sum, n) => sum + (n.state === 'done' ? 1 : n.state === 'working' ? Math.min(0.95, n.progress ?? 0) : 0), 0) / all.length
-}
+export const progressOf = (b: Pick<Board, 'nodes' | 'loops'>): number => countOf(b).share
 
 /** Adds, changes or (with `remove: true`) removes entries by id; an entry keeps every field the change leaves out. */
 function merge<T extends { id: string }>(old: T[], changes: Raw[], build: (raw: Raw, was: T | undefined) => T | null): T[] {
@@ -95,6 +92,12 @@ function look(raw: Raw, was: Look, issues: Issue[]): Look {
     issues.push({ level: 'fix', where: `look.type.${k}`, text: `Pick one of: ${Object.keys(FONTS).join(', ')}.` })
     return was.type[k]
   }
+  const r = obj(raw.ring), colour = (k: 'fill' | 'ink') => (r[k] === undefined ? was.ring?.[k] : isHex(r[k]) ? (r[k] as string) : undefined)
+  const pick = <T extends string>(k: keyof RingLook, from: readonly T[]) => (from.includes(r[k] as T) ? (r[k] as T) : undefined)
+  const ring: RingLook | undefined = raw.ring === null ? undefined : raw.ring === undefined ? was.ring : clean({
+    line: pick('line', ['road', 'rails', 'path', 'thread', 'none'] as const) ?? was.ring?.line, marks: pick('marks', ['arrows', 'footprints', 'none'] as const) ?? was.ring?.marks,
+    tags: pick('tags', ['cards', 'stones', 'papers'] as const) ?? was.ring?.tags, gate: pick('gate', ['barrier', 'signal', 'gate', 'none'] as const) ?? was.ring?.gate, fill: colour('fill'), ink: colour('ink'),
+  }) as RingLook
   const kinds = ['sky', 'stars', 'sun', 'clouds', 'skyline', 'hills', 'water', 'svg']
   const backdrop = Array.isArray(raw.backdrop) ? (list(raw.backdrop).filter(l => {
     const ok = kinds.includes(l.kind as string) && (l.kind !== 'sky' || (Array.isArray(l.colors) && l.colors.length > 0 && l.colors.every(isHex))) && (l.kind !== 'svg' || !!drawing(l.svg, 200_000))
@@ -110,8 +113,8 @@ function look(raw: Raw, was: Look, issues: Issue[]): Look {
     traveller: one(raw.traveller, ['train', 'dot', 'none'] as const, was.traveller),
     corner: Math.min(28, Math.max(0, num(raw.corner) ?? was.corner)),
     pace: Math.min(3, Math.max(0.5, num(raw.pace) ?? was.pace ?? 1)),
-    backdrop, ground: ground(raw.ground, was.ground, 'look.ground', issues),
-  })
+    backdrop, ring, ground: ground(raw.ground, was.ground, 'look.ground', issues),
+  }) as Look
 }
 
 /** Contrast and missing pieces that can be judged without drawing. */
@@ -126,8 +129,16 @@ export function checkBoard(b: Board): Issue[] {
   need(muted, surface, 4.5, 'look.palette.muted', 'Quiet text on panels')
   const sky = b.look.backdrop.find(l => l.kind === 'sky')
   if (sky?.kind === 'sky') for (const c of sky.colors.slice(0, -1)) need(onSky, c, 3, 'look.palette.onSky', `Text on the sky colour ${c}`)
+  if (b.look.ring?.fill) need(b.look.ring.ink ?? ink, b.look.ring.fill, 4.5, 'look.ring.ink', 'Text inside a ring')
   const pages = pagesOf(b)
-  for (const { board: p } of pages) for (const [a, c] of overlaps(layoutNodes(p), PLATE + 8, p.look.node === 'note' ? 156 : p.nodes.some(n => n.picture) ? 184 : 148, rowOf(p))) out.push({ level: 'fix', where: `${a}, ${c}`, text: 'The title of one covers the picture or title of the other. Give one another `at`: a whole column or a whole row away.' })
+  for (const { board: p } of pages) if (p.loops?.length) for (const [g, id] of ringClashes(layoutPlan(p).cells, layoutPlan(p).rings, rowOf(p), p.nodes.some(n => n.picture))) out.push({ level: 'fix', where: `loop ${g}, ${id}`, text: 'They stand in the same place. A ring needs about three columns and three rows: move one with `at`, or leave `at` out of both.' })
+  const round = circles(b)
+  if (round.length) out.push({ level: 'fix', where: round.join(', '), text: `These steps lead back to each other, which a line cannot show. Make them a loop: \`loops: [{ id, title, steps: ${JSON.stringify(round)}, until: "what ends it" }]\`, in the order they come round, without the ones only visited once.` })
+  for (const l of b.loops ?? []) {
+    if (!l.until && !l.times && !l.every) out.push({ level: 'fix', where: `loop ${l.id}`, text: 'Say what ends it, or how often it runs: `until`, `times` or `every`.' })
+    if ((l.until?.length ?? 0) > 34) out.push({ level: 'fix', where: `loop ${l.id}`, text: 'Keep `until` under 34 characters, so it fits inside the ring. The detail goes in a note.' })
+  }
+  for (const { board: p } of pages) for (const [a, c] of overlaps(layoutPlan(p).cells, PLATE + 8, p.look.node === 'note' ? 156 : p.nodes.some(n => n.picture) ? 184 : 148, rowOf(p))) out.push({ level: 'fix', where: `${a}, ${c}`, text: 'The title of one covers the picture or title of the other. Give one another `at`: a whole column or a whole row away.' })
   for (const n of b.nodes) {
     if (n.title.length > 44) out.push({ level: 'fix', where: n.id, text: 'The title is long for its plate. Keep it under 44 characters and move the rest to `text`.' })
     if (n.scene && !b.scenes[n.scene]) out.push({ level: 'hint', where: n.id, text: `Its scene "${n.scene}" has not arrived yet.` })
@@ -197,15 +208,24 @@ export function applyBoard(b: Board, raw: Raw, now: number): { board: Board; iss
       at: !was?.held?.at && num(at.col) !== undefined && num(at.row) !== undefined ? { col: num(at.col)!, row: num(at.row)! } : was?.at,
       items: Array.isArray(r.items) ? r.items.slice(0, 20).flatMap(i => { const text = str(typeof i === 'string' ? i : obj(i).text, 200); return text ? [{ text, ...(obj(i).done === true ? { done: true } : {}) }] : [] }) : was?.items,
       scene: slug(r.scene) ?? was?.scene,
+      due: r.due === null ? undefined : readTime(r.due) ?? was?.due,
       rejected: Array.isArray(r.rejected) ? r.rejected.slice(0, 8).flatMap(x => { const t = str(typeof x === 'string' ? x : obj(x).title, 90); return t ? [clean({ title: t, why: str(obj(x).why, 300) })] : [] }) : was?.rejected,
     }), was?.state, now)
   }).filter(n => !n.journey || !gone.has(n.journey)).slice(0, 200)
   const ids = new Set(next.nodes.map(n => n.id))
+  next.loops = loops(b.loops ?? [], list(raw.loops), ids, issues)
+  if (!next.loops.length) delete next.loops
   next.edges = merge(b.edges, list(raw.edges).map(e => ({ ...e, id: e.id ?? `${slug(e.from)}--${slug(e.to)}` })), (r, was) => {
     const [from, to] = [slug(r.from) ?? was?.from, slug(r.to) ?? was?.to]
     if (!from || !to || !ids.has(from) || !ids.has(to)) { issues.push({ level: 'fix', where: `edge ${String(r.from)} to ${String(r.to)}`, text: 'One end is not a node of this board.' }); return null }
     return clean({ id: r.id as string, from, to, track: slug(r.track) ?? was?.track, label: str(r.label, 40) ?? was?.label })
   }).filter(e => ids.has(e.from) && ids.has(e.to))
+  for (const l of next.loops ?? []) {
+    // On a ring one step follows the other by itself, and the last leads back to the first.
+    const back = (e: Board['edges'][number]) => l.steps.includes(e.from) && l.steps.includes(e.to) && l.steps.indexOf(e.to) <= l.steps.indexOf(e.from)
+    next.edges = next.edges.filter(e => !back(e))
+    l.steps.slice(1).forEach((to, i) => { const from = l.steps[i]!; if (!next.edges.some(e => e.from === from && e.to === to)) next.edges.push({ id: `${from}--${to}`, from, to }) })
+  }
   const settled = settleJourneys(next, b)
   next.journeys = settled.board.journeys ?? []
   next.nodes = settled.board.nodes
@@ -220,7 +240,7 @@ export function applyBoard(b: Board, raw: Raw, now: number): { board: Board; iss
     const told = list(raw.story).slice(0, 40).flatMap<Stop>((s, i) => {
       const title = str(s.title, 90)
       if (!title) return []
-      return [clean<Stop>({ id: slug(s.id) ?? `stop-${i + 1}`, journey: slug(s.journey) ?? (slug(s.node) || slug(s.scene) || s.frame ? undefined : about), title, say: str(s.say, 600), chapter: str(s.chapter, 40), node: slug(s.node), scene: slug(s.scene), step: num(s.step), frame: Array.isArray(s.frame) ? s.frame.map(slug).filter((x): x is string => !!x) : undefined })]
+      return [clean<Stop>({ id: slug(s.id) ?? `stop-${i + 1}`, journey: slug(s.journey) ?? (slug(s.node) || slug(s.scene) || slug(s.loop) || s.frame ? undefined : about), title, say: str(s.say, 600), chapter: str(s.chapter, 40), node: slug(s.node), scene: slug(s.scene), step: num(s.step), loop: slug(s.loop), frame: Array.isArray(s.frame) ? s.frame.map(slug).filter((x): x is string => !!x) : undefined })]
     })
     next.story = told
     if (told.length && next.journeys.length > 1) {
@@ -229,9 +249,47 @@ export function applyBoard(b: Board, raw: Raw, now: number): { board: Board; iss
       next.story = [...kept, ...told.map((s, i) => ({ ...s, journey: of[i]!, id: taken.has(s.id) ? `${of[i]}-${s.id}` : s.id }))]
     }
     for (const s of told) if (s.node && !ids.has(s.node)) issues.push({ level: 'fix', where: `story ${s.id}`, text: `There is no node "${s.node}".` })
+    for (const s of told) if (s.loop && !next.loops?.some(l => l.id === s.loop)) issues.push({ level: 'fix', where: `story ${s.id}`, text: `There is no loop "${s.loop}".` })
   }
   return { board: next, issues: [...issues, ...checkBoard(next)] }
 }
+
+/** Loops, from what the agent sent. Every step is on one ring at most. */
+function loops(old: Loop[], changes: Raw[], ids: Set<string>, issues: Issue[]): Loop[] {
+  const made = merge<Loop>(old, changes, (r, was) => {
+    const id = (r.id as string | undefined) ?? slug(r.title), at = obj(r.at), where = `loop ${id ?? '?'}`
+    if (!id) { issues.push({ level: 'fix', where: 'loops', text: 'A loop needs an `id` and its `steps`, in the order they come round.' }); return null }
+    const asked = Array.isArray(r.steps) ? [...new Set(r.steps.flatMap(s => slug(s) ?? []))] : was?.steps ?? []
+    const lost = asked.filter(s => !ids.has(s)), other = asked.filter(s => ids.has(s) && old.some(l => l.id !== id && l.steps.includes(s) && !changes.some(c => slug(c.id) === l.id)))
+    if (lost.length) issues.push({ level: 'fix', where, text: `There is no node ${lost.map(s => `"${s}"`).join(', ')}. Send it in \`nodes\` first, or in the same call.` })
+    if (other.length) issues.push({ level: 'fix', where, text: `${other.join(', ')} is on another loop already. A step goes round in one.` })
+    const steps = asked.filter(s => !lost.includes(s) && !other.includes(s))
+    if (steps.length > MOST) issues.push({ level: 'fix', where, text: `A ring holds ${MOST} steps. Fold small ones into \`items\`.` })
+    if (!steps.length) return null
+    const time = (k: 'next' | 'last') => {
+      if (r[k] === undefined) return was?.[k]
+      const t = readTime(r[k])
+      if (t === undefined && r[k] !== null) issues.push({ level: 'fix', where, text: `Write \`${k}\` as "2027-01-15" or "2027-01-15T09:00".` })
+      return t
+    }
+    if (r.gap !== undefined && r.gap !== null && !isGap(r.gap)) issues.push({ level: 'fix', where, text: 'Write `gap` as a number and min, h, d, w or mo: "1d", "2w".' })
+    const art = drawing(r.art, 80_000)
+    if (r.art && !art) issues.push({ level: 'fix', where, text: 'Its `art` is one `<svg …>…</svg>` under 80 KB.' })
+    // Rounds from before there was a board.
+    const past = was?.past.length || !Array.isArray(r.past) ? was?.past ?? [] : list(r.past).slice(-100).flatMap<Round>((p, i) => { const end = readTime(p.at); return [clean<Round>({ n: i + 1, at: end ?? 0, ...wordsOf(p) } as Round)] })
+    return clean<Loop>({
+      id, title: str(r.title, 60) ?? was?.title, steps: steps.slice(0, MOST), until: r.until === null ? undefined : str(r.until, 60)?.replace(/^(until|até)\s+/i, '') ?? was?.until,
+      times: r.times === null ? undefined : num(r.times) !== undefined ? Math.min(999, Math.max(1, Math.round(num(r.times)!))) : was?.times,
+      every: r.every === null ? undefined : str(r.every, 40) ?? was?.every, gap: r.gap === null ? undefined : isGap(r.gap) ? r.gap : was?.gap, next: time('next'), last: time('last'),
+      word: str(r.word, 14) ?? was?.word, past, done: was?.done, held: was?.held,
+      at: r.at === null ? undefined : !was?.held && num(at.col) !== undefined && num(at.row) !== undefined ? { col: num(at.col)!, row: num(at.row)! } : was?.at,
+      art: r.art === null ? undefined : art ?? was?.art, spin: typeof r.spin === 'boolean' ? r.spin : was?.spin,
+    } as Loop)
+  })
+  const taken = new Set<string>()
+  return made.map(l => ({ ...l, steps: l.steps.filter(s => ids.has(s) && !taken.has(s) && !!taken.add(s)) })).filter(l => l.steps.length).slice(0, 12)
+}
+const wordsOf = (r: Raw): RoundWords => clean({ score: str(r.score, 14), result: str(r.result, 160), why: str(r.why, 240), ok: typeof r.ok === 'boolean' ? r.ok : undefined })
 
 export type ResultChange = Result | { id: string; remove: true }
 /** What a step produced: the same id replaces what was there. */
@@ -246,15 +304,19 @@ export function addResults(b: Board, node: string | undefined, changes: ResultCh
 }
 
 /** Small reports, from the main agent or a worker: state, progress, what happens now, what was found. */
-export function applyUpdate(b: Board, updates: Raw[], by: string | undefined, now: number): { board: Board; issues: Issue[] } {
+export function applyUpdate(b: Board, updates: Raw[], by: string | undefined, now: number, rounds: Raw[] = []): { board: Board; issues: Issue[] } {
   const issues: Issue[] = []
   let next: Board = { ...b, nodes: [...b.nodes], notes: [...b.notes], log: [...b.log], updatedAt: now }
+  /** Loops whose next round began in this very report, before a word about the last. */
+  const begun = new Set<string>()
   for (const u of updates.slice(0, 30)) {
     const id = slug(u.node)
     const i = next.nodes.findIndex(n => n.id === id)
     if (i < 0) { issues.push({ level: 'fix', where: String(u.node), text: `No such node. There are: ${b.nodes.map(n => n.id).join(', ')}.` }); continue }
+    const loop = loopOf(next, id), state = one(u.state, STATES, next.nodes[i]!.state)
+    // The first step begins once more: another round.
+    if (loop && !loop.done && loop.steps[0] === id && state === 'working' && hasEnded(next.nodes[i]!)) { next = endRound(next, loop.id, {}, now); begun.add(loop.id) }
     const was = next.nodes[i]!
-    const state = one(u.state, STATES, was.state)
     const node = stamp(clean({
       ...was, state, saidAt: now,
       progress: num(u.progress) !== undefined ? Math.min(1, Math.max(0, num(u.progress)!)) : was.progress,
@@ -268,6 +330,30 @@ export function applyUpdate(b: Board, updates: Raw[], by: string | undefined, no
     const finding = str(u.finding, 90)
     if (finding) next.notes.push(clean<Note>({ id: newId('note'), on: node.id, kind: 'tip', text: finding, by }))
   }
+  for (const r of rounds.slice(0, 12)) {
+    const id = slug(r.loop), loop = next.loops?.find(l => l.id === id), about = num(r.round), words = wordsOf(r)
+    if (!loop) { issues.push({ level: 'fix', where: `loop ${String(r.loop)}`, text: `No such loop. ${next.loops?.length ? `There are: ${next.loops.map(l => l.id).join(', ')}.` : 'Make one with `board` and `loops`.'}` }); continue }
+    const change = (f: (l: Loop) => Loop) => { next = { ...next, loops: next.loops!.map(l => (l.id === loop.id ? f(l) : l)) } }
+    const later = readTime(r.next)
+    if (r.next !== undefined && later === undefined) issues.push({ level: 'fix', where: `loop ${loop.id}`, text: 'Write `next` as "2027-01-15" or "2027-01-15T09:00".' })
+    if (about !== undefined || begun.has(loop.id)) {
+      // About a round that is over already.
+      const n = about ?? loop.past.at(-1)!.n
+      if (!loop.past.some(p => p.n === n)) { issues.push({ level: 'fix', where: `loop ${loop.id}`, text: `Round ${n} is not over yet. To end it, leave \`round\` out.` }); continue }
+      begun.delete(loop.id)
+      change(l => ({ ...l, past: l.past.map(p => (p.n === n ? { ...p, ...(words as Partial<Round>) } : p)), ...(later !== undefined ? { next: later } : {}) }))
+      continue
+    }
+    if (loop.done) { issues.push({ level: 'fix', where: `loop ${loop.id}`, text: 'It has ended. For more rounds, make a new loop.' }); continue }
+    const n = roundOf(loop)
+    if (r.done !== true && Object.keys(words).length === 0 && later !== undefined) { change(l => ({ ...l, next: later })); continue }
+    next = endRound(next, loop.id, { ...words, done: r.done === true, at: readTime(r.at), next: later }, now)
+    const after = next.loops!.find(l => l.id === loop.id)!
+    next.log = [...next.log, clean({ at: now, text: `${loop.title ?? loop.id}: round ${n} ended${words.score ? `, ${words.score}` : ''}`, node: loop.steps[0], by })]
+    if (!words.score && !words.result) issues.push({ level: 'hint', where: `loop ${loop.id}`, text: `Say how round ${n} went: \`rounds: [{ loop: "${loop.id}", round: ${n}, score, result }]\`.` })
+    if (!after.done && loop.until && n % 4 === 0) issues.push({ level: 'hint', where: `loop ${loop.id}`, text: `${n} rounds, and the goal is not met. If they no longer bring it closer, ask the user how to go on.` })
+  }
+  for (const id of begun) { const l = next.loops!.find(x => x.id === id)!; issues.push({ level: 'hint', where: `loop ${id}`, text: `Round ${roundOf(l)} has begun. Say how the last one went: \`rounds: [{ loop: "${id}", round: ${roundOf(l) - 1}, score, result, why }]\`.` }) }
   next = { ...next, log: next.log.slice(-400), notes: next.notes.slice(-200) }
   return { board: next, issues }
 }
@@ -403,8 +489,8 @@ export const isUrgent = (f: Pick<Feedback, 'kind'>): boolean => URGENT.includes(
 export function wordsFor(b: Board, items: Feedback[]): string {
   const name = (id?: string) => {
     if (!id) return ''
-    const n = b.nodes.find(x => x.id === id), a = b.asks.find(x => x.id === id), note = b.notes.find(x => x.id === id)
-    return n ? ` on "${n.title}" (node ${n.id})` : a ? ` to your question "${a.text}"` : note ? ` on your note "${note.text}"` : ` on ${id}`
+    const n = b.nodes.find(x => x.id === id), a = b.asks.find(x => x.id === id), note = b.notes.find(x => x.id === id), l = b.loops?.find(x => x.id === id && !n)
+    return l ? ` on the loop "${l.title ?? l.id}" (loop ${l.id})` : n ? ` on "${n.title}" (node ${n.id})` : a ? ` to your question "${a.text}"` : note ? ` on your note "${note.text}"` : ` on ${id}`
   }
   const line = (f: Feedback): string => {
     switch (f.kind) {
