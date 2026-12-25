@@ -3,6 +3,10 @@ import type { NodeState } from '../shared/types'
 
 const en = {
   lang: 'en',
+  atlas: 'Atlas', decisions: 'Decisions', moreViews: 'More', allDone: 'All done', upNext: 'Next',
+  chosen: 'Chosen', youChose: 'You chose', stillOpen: 'Still open', notChosen: 'Not chosen', noChoices: 'Choices appear here as they are made.', onMap: 'See it on the map',
+  find: 'Find a step', findHint: 'Find a step…', noneFound: 'No step has these words.',
+  putAway: 'Put away', takeOut: 'Put back on the shelf', awayBoards: (n: number) => `Put away (${n})`, remove: 'Delete', removeAsk: 'Delete this board? It goes to the recycle bin.', cancel: 'Cancel',
   replay: 'Replay', beginning: 'Before it began', backToNow: 'Back to now', watchIt: 'Watch it happen', andMore: (n: number) => `and ${n} more`,
   sinceTitle: 'Since you last looked', sinceText: (n: number, m: number) => `${n === 1 ? '1 step has' : `${n} steps have`} news from the last ${m < 90 ? `${m} min` : m < 2880 ? `${Math.round(m / 60)} hours` : `${Math.round(m / 1440)} days`}.`,
   news: { added: 'New step', scene: 'New drawing', result: 'New result', state: '' },
@@ -24,6 +28,10 @@ const en = {
 }
 const pt: typeof en = {
   lang: 'pt',
+  atlas: 'Atlas', decisions: 'Decisões', moreViews: 'Mais', allDone: 'Tudo pronto', upNext: 'A seguir',
+  chosen: 'Escolhido', youChose: 'Você escolheu', stillOpen: 'Em aberto', notChosen: 'Não escolhido', noChoices: 'As escolhas aparecem aqui quando forem feitas.', onMap: 'Ver no mapa',
+  find: 'Encontrar uma etapa', findHint: 'Encontrar uma etapa…', noneFound: 'Nenhuma etapa tem essas palavras.',
+  putAway: 'Arquivar', takeOut: 'Devolver à estante', awayBoards: n => `Arquivados (${n})`, remove: 'Excluir', removeAsk: 'Excluir este quadro? Ele vai para a lixeira.', cancel: 'Cancelar',
   replay: 'Replay', beginning: 'Antes de começar', backToNow: 'Voltar ao agora', watchIt: 'Ver acontecer', andMore: n => `e mais ${n}`,
   sinceTitle: 'Desde a sua última visita', sinceText: (n, m) => `${n === 1 ? '1 etapa tem' : `${n} etapas têm`} novidades ${m < 90 ? `dos últimos ${m} min` : m < 2880 ? `das últimas ${Math.round(m / 60)} horas` : `dos últimos ${Math.round(m / 1440)} dias`}.`,
   news: { added: 'Etapa nova', scene: 'Desenho novo', result: 'Resultado novo', state: '' },

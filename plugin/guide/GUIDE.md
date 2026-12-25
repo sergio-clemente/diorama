@@ -36,6 +36,7 @@ Each journey has a page of its own, with its own map and presentation, and the u
 - Titles are short and plain (under 44 characters), and say what is achieved: "Take a payment safely", not "PaymentService implementation". `text` is one or two sentences a newcomer understands.
 - `at: { col, row }` sets places by hand. Left out, the board places nodes by their edges. Place them yourself when the shape says something, such as two strands that meet in a milestone. See "Room for every step".
 - `picture` is your own small drawing for the step (see `look.md`). It is worth it when the subject has things to draw.
+- **A `decision` says what it was chosen over**: `rejected: [{ title: "Wood oven", why: "Two hours to heat." }]`, with the reason for the choice in `text` and in a `why` note. The Decisions page gathers these and the user's own answers, so make a real choice a node of its own.
 - `edges` mean "leads to". `track` colours a strand of work; two to five tracks.
 
 ## Room for every step

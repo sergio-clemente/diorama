@@ -2,7 +2,7 @@ import { contrast, isHex } from './color'
 import { PLATE, layoutNodes, layoutParts, overlaps, rowOf } from './layout'
 import { pagesOf, settleJourneys, stopsBy } from './journeys'
 import {
-  FONTS, NODE_TYPES, NOTE_KINDS, PART_KINDS, SCENE_KINDS, STATES, VIEWS,
+  FONTS, NODE_TYPES, NOTE_KINDS, PART_KINDS, SCENE_KINDS, STATES,
   type AgentOnBoard, type Board, type BoardNode, type Feedback, type Ground, type Issue, type Journey, type Look, type NodeState, type Note, type Scene, type Stop, type ViewId,
 } from './types'
 
@@ -161,7 +161,7 @@ export function applyBoard(b: Board, raw: Raw, now: number): { board: Board; iss
   next.title = (b.held ? undefined : str(raw.title, 90)) ?? b.title
   next.goal = str(raw.goal, 500) ?? b.goal
   if (raw.look !== undefined) next.look = look(obj(raw.look), b.look, issues)
-  if (Array.isArray(raw.views)) next.views = raw.views.filter((v): v is ViewId => VIEWS.includes(v as ViewId) && v !== 'overview' && v !== 'presentation').slice(0, 2)
+  if (Array.isArray(raw.views)) next.views = raw.views.filter((v): v is ViewId => v === 'timeline' || v === 'agents').slice(0, 2)
   /** What this call is about: new steps and stops without a journey of their own go there. */
   const about = slug(raw.journey), gone = new Set(list(raw.journeys).filter(j => j.remove === true).map(j => slug(j.id)))
   const named = list(raw.journeys)
@@ -197,6 +197,7 @@ export function applyBoard(b: Board, raw: Raw, now: number): { board: Board; iss
       at: !was?.held?.at && num(at.col) !== undefined && num(at.row) !== undefined ? { col: num(at.col)!, row: num(at.row)! } : was?.at,
       items: Array.isArray(r.items) ? r.items.slice(0, 20).flatMap(i => { const text = str(typeof i === 'string' ? i : obj(i).text, 200); return text ? [{ text, ...(obj(i).done === true ? { done: true } : {}) }] : [] }) : was?.items,
       scene: slug(r.scene) ?? was?.scene,
+      rejected: Array.isArray(r.rejected) ? r.rejected.slice(0, 8).flatMap(x => { const t = str(typeof x === 'string' ? x : obj(x).title, 90); return t ? [clean({ title: t, why: str(obj(x).why, 300) })] : [] }) : was?.rejected,
     }), was?.state, now)
   }).filter(n => !n.journey || !gone.has(n.journey)).slice(0, 200)
   const ids = new Set(next.nodes.map(n => n.id))

@@ -246,7 +246,6 @@ function pagesOf(b) {
 // src/shared/types.ts
 var STATES = ["planned", "working", "waiting", "blocked", "done", "failed", "skipped"];
 var NODE_TYPES = ["step", "milestone", "decision", "question", "finding", "output"];
-var VIEWS = ["overview", "presentation", "timeline", "agents"];
 var FONTS = {
   overpass: "'Overpass Variable'",
   hanken: "'Hanken Grotesk Variable'",
@@ -432,7 +431,7 @@ function applyBoard(b, raw, now) {
   next.title = (b.held ? void 0 : str(raw.title, 90)) ?? b.title;
   next.goal = str(raw.goal, 500) ?? b.goal;
   if (raw.look !== void 0) next.look = look(obj(raw.look), b.look, issues);
-  if (Array.isArray(raw.views)) next.views = raw.views.filter((v) => VIEWS.includes(v) && v !== "overview" && v !== "presentation").slice(0, 2);
+  if (Array.isArray(raw.views)) next.views = raw.views.filter((v) => v === "timeline" || v === "agents").slice(0, 2);
   const about = slug(raw.journey), gone = new Set(list(raw.journeys).filter((j) => j.remove === true).map((j) => slug(j.id)));
   const named = list(raw.journeys);
   next.journeys = merge(b.journeys ?? [], about && ![...b.journeys ?? [], ...named].some((j) => slug(j.id) === about) ? [...named, { id: about }] : named, (r, was) => {
@@ -473,7 +472,11 @@ function applyBoard(b, raw, now) {
         const text = str(typeof i === "string" ? i : obj(i).text, 200);
         return text ? [{ text, ...obj(i).done === true ? { done: true } : {} }] : [];
       }) : was?.items,
-      scene: slug(r.scene) ?? was?.scene
+      scene: slug(r.scene) ?? was?.scene,
+      rejected: Array.isArray(r.rejected) ? r.rejected.slice(0, 8).flatMap((x) => {
+        const t = str(typeof x === "string" ? x : obj(x).title, 90);
+        return t ? [clean({ title: t, why: str(obj(x).why, 300) })] : [];
+      }) : was?.rejected
     }), was?.state, now);
   }).filter((n2) => !n2.journey || !gone.has(n2.journey)).slice(0, 200);
   const ids = new Set(next.nodes.map((n2) => n2.id));
@@ -914,10 +917,18 @@ function flushBoards() {
     writeJson(SEEN, Object.fromEntries([...seen].filter(([id]) => boards.has(id))));
   }
 }
+async function dropBoard(id, bin) {
+  if (!safe(id) || boards.get(id)?.isExample) return;
+  flushBoards();
+  const file = import_node_path.default.join(BOARDS, `${id}.json`);
+  if ((0, import_node_fs.existsSync)(file)) await bin(file);
+  boards.delete(id);
+  dirty.delete(id);
+}
 function shelf() {
   return [...boards.values()].sort((a, b) => Number(b.live) - Number(a.live) || Number(a.isExample ?? false) - Number(b.isExample ?? false) || b.updatedAt - a.updatedAt).map((b) => {
     const sky = b.look.backdrop.find((l) => l.kind === "sky");
-    return { id: b.id, title: b.title, live: b.live, progress: progressOf(b), updatedAt: b.updatedAt, ...b.isExample ? { isExample: true } : {}, colors: [...(sky?.kind === "sky" ? sky.colors : [b.look.palette.surface]).slice(0, 3), ...b.tracks.slice(0, 4).map((t) => t.color)] };
+    return { id: b.id, title: b.title, live: b.live, progress: progressOf(b), updatedAt: b.updatedAt, ...b.isExample ? { isExample: true } : {}, ...b.archived ? { archived: true } : {}, ...!b.isExample && (b.nodes.some((n2) => n2.state === "waiting" && !b.asks.some((a) => a.node === n2.id && a.answer !== void 0)) || b.asks.some((a) => a.answer === void 0)) ? { needsYou: true } : {}, colors: [...(sky?.kind === "sky" ? sky.colors : [b.look.palette.surface]).slice(0, 3), ...b.tracks.slice(0, 4).map((t) => t.color)] };
   });
 }
 
@@ -1368,19 +1379,45 @@ ${wordsFor(b, items)}`, now });
   const ids = new Set(items.map((f) => f.id));
   return ok ? { ...b, feedback: b.feedback.map((f) => ids.has(f.id) ? { ...f, state: "sent" } : f) } : b;
 }
+function editBoard(b, e) {
+  const r = b && !b.isExample ? applyEdit(b, e, Date.now()) : null;
+  if (!r) return push();
+  undo.push({ edited: r });
+  save({ ...r.board, feedback: tellEdit(r.board.feedback, r.on, r.said) });
+  if (e.do === "board-title" && b.id === current) paint(r.board);
+  command({ do: "toast", text: strings() === "pt" ? "Alterado" : "Changed", undo: true });
+}
+function leave(id) {
+  if (current === id) {
+    const next = shelf().find((s) => !s.archived)?.id;
+    if (next) return show(next);
+    current = void 0;
+  }
+  push();
+}
 function act(a) {
   noteActive();
   const b = getBoard(current);
   switch (a.type) {
     case "active":
       return backAt(b);
-    case "edit": {
-      const r = b && !b.isExample ? applyEdit(b, a.edit, Date.now()) : null;
-      if (!r) return push();
-      undo.push({ edited: r });
-      save({ ...r.board, feedback: tellEdit(r.board.feedback, r.on, r.said) });
-      if (a.edit.do === "board-title") paint(r.board);
-      return command({ do: "toast", text: strings() === "pt" ? "Alterado" : "Changed", undo: true });
+    case "edit":
+      return editBoard(b, a.edit);
+    case "shelf": {
+      const it = getBoard(a.id);
+      if (!it || it.isExample) return;
+      if (a.do === "rename") return editBoard(it, { do: "board-title", title: a.title ?? "" });
+      if (a.do === "restore") {
+        const { archived: _gone, ...rest } = it;
+        return save(rest);
+      }
+      if (a.do === "archive") {
+        save({ ...it, archived: true });
+        return leave(a.id);
+      }
+      if (it.live) return command({ do: "toast", text: strings() === "pt" ? "Este quadro est\xE1 em uso; arquive-o" : "This board is in use. Put it away instead" });
+      void dropBoard(a.id, isTest ? async (f) => (0, import_node_fs4.rmSync)(f) : (f) => import_electron3.shell.trashItem(f)).then(() => leave(a.id), () => command({ do: "toast", text: strings() === "pt" ? "N\xE3o foi poss\xEDvel excluir" : "It could not be deleted" }));
+      return;
     }
     case "open-board":
       if (getBoard(a.id)) show(a.id);
@@ -1552,6 +1589,11 @@ function boardFor(session2) {
 }
 function boardOf(session2, title) {
   const known = boardFor(session2);
+  if (known?.archived) {
+    const { archived: _gone, ...rest } = known;
+    putBoard(rest);
+    return rest;
+  }
   if (known) return known;
   const b = { ...newBoard(title || "New board", Date.now()), session: session2 };
   bySession.set(session2, b.id);
@@ -1719,7 +1761,7 @@ else {
       flushBoards();
       stop();
     });
-    const first = process.env.DIORAMA_BOARD ?? shelf()[0]?.id;
+    const first = process.env.DIORAMA_BOARD ?? shelf().find((s) => !s.archived)?.id;
     if (first) current = first;
     if (!process.argv.includes("--quiet")) open(true);
   });

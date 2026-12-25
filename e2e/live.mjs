@@ -1,7 +1,7 @@
 /** The real window, driven the way the plugin drives it: `node e2e/live.mjs [part]`. Without a part, all at once. */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { start } from './drive.mjs'
 import { board, scenes } from '../examples/src/microservices.mjs'
@@ -159,6 +159,37 @@ const parts = {
     await s.page.keyboard.press('Control+z'); await s.page.keyboard.press('Control+z'); await s.wait(300); assert.equal(await s.page.locator('.journeys').count(), 0)
     assert.match((await s.call('update', { updates: [] })).text, /took this change back/)
   },
+  /** Finding a step, all journeys at once, the choices, and the shelf. */
+  async around(s) {
+    const pic = c => `<svg viewBox="0 0 138 100"><path d="M10 100V40L69 8L128 40V100Z" fill="${c}"/></svg>`
+    const road = (p, n, c) => ({ nodes: Array.from({ length: n }, (_, i) => ({ id: `${p}${i}`, title: `${p} step ${i + 1}`, journey: p, track: p, state: i < 2 ? 'done' : 'planned', ...(i % 2 ? { picture: pic(c) } : {}), at: { col: i, row: i % 3 === 1 ? 1 : 0 } })), edges: Array.from({ length: n - 1 }, (_, i) => ({ from: `${p}${i}`, to: `${p}${i + 1}` })) })
+    const [a, b, c] = [road('bread', 6, '#b5651d'), road('shop', 5, '#2f6f8f'), road('web', 4, '#7a4b8c')], tab = () => s.page.locator('.views [aria-selected=true]').first().innerText(), key = k => s.page.keyboard.press(k)
+    const r = await s.call('board', { title: 'Bakery', journeys: [{ id: 'bread', title: 'Bake good bread' }, { id: 'shop', title: 'Open the shop' }, { id: 'web', title: 'Sell online' }], tracks: [{ id: 'bread', title: 'Bread', color: '#c8702a' }, { id: 'shop', title: 'Shop', color: '#2f6f8f' }, { id: 'web', title: 'Web', color: '#7a4b8c' }], nodes: [...a.nodes, ...b.nodes, ...c.nodes, { id: 'oven', title: 'Gas oven', type: 'decision', journey: 'bread', state: 'done', at: { col: 6, row: 0 }, text: 'It heats in ten minutes and needs no chimney.', rejected: [{ title: 'Wood oven', why: 'Two hours to heat.' }] }], edges: [...a.edges, ...b.edges, ...c.edges, { from: 'bread5', to: 'oven' }], notes: [{ on: 'oven', kind: 'why', text: 'The first batch must be ready at six.' }] })
+    assert.doesNotMatch(r.text, /To fix/, r.text)
+    await s.call('ask', { question: 'Which flour do we buy?', options: ['Rye', 'Wheat'], node: 'bread2' }); await s.wait(400); await s.pressSealed('Rye'); await s.wait(300)
+    await key('3'); await s.wait(500); assert.equal(await tab(), 'Atlas'); assert.equal(await s.page.locator('.land-card').count(), 3); await s.shot('around-atlas')
+    await s.page.locator('.land-card').nth(2).click(); await s.wait(500); assert.deepEqual([await tab(), await s.page.innerText('.journeys [aria-current=page] b')], ['Overview', 'Sell online'])
+    await key('Control+f'); await s.page.keyboard.type('shop 3'); assert.equal(await s.page.locator('.finder li').count(), 1); await key('Control+a'); await s.page.keyboard.type('step'); await key('ArrowDown'); await s.wait(100); await s.shot('around-find')
+    await key('Control+a'); await s.page.keyboard.type('shop 3'); await key('Enter'); await s.wait(700)
+    assert.deepEqual([await s.page.innerText('.inspector h2'), await s.page.innerText('.journeys [aria-current=page] b')], ['shop step 3', 'Open the shop'])
+    await s.page.click('.views button:has-text("Decisions")'); await s.wait(300); await s.shot('around-decisions')
+    const words = await s.page.innerText('.choices'); for (const w of ['Which flour do we buy?', 'Rye', 'Wheat', 'Gas oven', 'The first batch', 'Two hours to heat']) assert.ok(words.includes(w), w)
+    await s.page.click('.choices article:has-text("Gas oven") .textbutton'); await s.wait(600); assert.equal(await s.page.innerText('.inspector h2'), 'Gas oven')
+    await s.page.click('.titlebar .skybutton'); await s.wait(200); assert.doesNotMatch(await s.page.locator('.ticket').first().innerText(), /needs you/, 'they have answered'); await key('Escape')
+    // The shelf: another board, renamed, put away, taken out, and deleted.
+    await s.post('/v1/open', { session: 's2', title: 'Old plan', fresh: true }); await s.post('/v1/call', { session: 's2', tool: 'board', input: small }); await s.wait(300)
+    const row = t => s.page.locator(`.ticketrow:has-text("${t}")`), press = async (t, l) => { await row(t).hover(); await row(t).locator(`[aria-label^="${l}"]`).click(); await s.wait(250) }
+    await s.page.click('.titlebar .skybutton'); await s.wait(400)
+    assert.equal(await row('Small plan').locator('[aria-label^=Delete]').count(), 0, 'a board in use cannot be deleted')
+    await s.post('/v1/events', { session: 's2', events: [{ kind: 'ended' }] }); await s.wait(200)
+    await press('Small plan', 'Rename'); await s.page.fill('.shelf .namefield', 'Tiny plan'); await key('Enter'); await s.wait(300); assert.equal(await row('Tiny plan').count(), 1); await row('Tiny plan').hover(); await s.shot('around-shelf')
+    await press('Tiny plan', 'Put away'); assert.equal(await row('Tiny plan').count(), 0); assert.equal(await s.page.innerText('.boardname'), 'Bakery', 'on to the next board')
+    await s.page.click('.shelf [aria-expanded]'); await press('Tiny plan', 'Put back'); assert.equal(await s.page.locator('.shelf [aria-expanded]').count(), 0)
+    await press('Tiny plan', 'Delete'); await s.shot('around-delete'); await s.page.click('.asking .button.main'); await s.wait(400); assert.equal(await row('Tiny plan').count(), 0)
+    const left = readdirSync(path.join(s.home, 'boards')); assert.equal(left.length, 1, left.join()); assert.match(left[0], /new-board|bakery/)
+    // In a narrow window the extra pages fold into one button.
+    await key('Escape'); await s.call('window', { asked: true, size: { width: 760, height: 800 } }); await s.wait(500); await s.page.click('.moretab'); await s.wait(100); await s.shot('around-more'); await s.page.click('.menuitem:has-text("Decisions")'); await s.wait(200); assert.equal(await tab(), 'Decisions')
+  },
   async sealed(s) {
     await s.call('board', small)
     const html = `<p>x</p><script>(async()=>{const out=[];
@@ -225,7 +256,7 @@ const parts = {
     await s.call('window', { asked: true, mini: false }); await s.wait(400)
     b = await s.bounds(); assert.ok(near(b.width, 900), 'and comes back as it was')
     await s.call('window', { asked: true, view: 'presentation' }); await s.page.waitForSelector('.strip')
-    await s.page.click('.tools .skybutton'); await s.wait(1300)
+    await s.page.click('.tools [aria-label="Hold still"]'); await s.wait(1300)
     assert.match((await s.call('window', { view: 'overview' })).text, /Hold still/)
   },
   async again(s) {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { inkOn, luminance } from '../shared/color'
+import { choicesOf } from '../shared/decisions'
 import { doubtsOf } from '../shared/doubts'
 import { beatsOf, boardAt, newsSince } from '../shared/history'
 import { pagesOf, stateOf, walk } from '../shared/journeys'
@@ -14,6 +15,8 @@ import { STRINGS, Words } from './strings'
 import { Asks } from './ui/Asks'
 import { Icon, STATE_ICON } from './ui/icons'
 import { Journeys } from './ui/Journeys'
+import { Find, Menu } from './ui/Menu'
+import { Atlas, Decisions } from './views/Atlas'
 import { Newsletter, Replay, type Replaying } from './ui/Replay'
 import { Inspector, Margin, Progress, Shelf, Strip, type StripItem } from './ui/Panels'
 import { AgentsView, TimelineView, useNow } from './views/Lists'
@@ -54,7 +57,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
   const [selected, setSelected] = useState<string>(), [picked, setPicked] = useState<string>()
   const [highlight, setHighlight] = useState<string[]>([])
   const [playing, setPlaying] = useState(false), [follow, setFollow] = useState(false)
-  const [shelf, setShelf] = useState(false), [key, setKey] = useState(false), [idle, setIdle] = useState(false)
+  const [shelf, setShelf] = useState(false), [finding, setFinding] = useState(false), [key, setKey] = useState(false), [idle, setIdle] = useState(false)
   const [toast, setToast] = useState<{ text: string; undo?: boolean | undefined; n: number }>()
   const [size, setSize] = useState({ w: innerWidth, h: innerHeight })
   const boardRef = useRef(board)
@@ -84,7 +87,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
   const caption = freeScene ? { title: step?.title ?? scene.title, say: step?.text ?? scene.text } : presenting ? { title: current?.title, say: current?.say } : null
   const notes = !board ? [] : scene ? board.notes.filter(n => n.on.startsWith(`${scene.id}:`) && (!steps.length || step?.focus?.includes(n.on.slice(scene.id.length + 1)) || picked === n.on.slice(scene.id.length + 1))).slice(0, 3)
     : presenting && current?.node ? board.notes.filter(n => n.on === current.node).slice(-3) : []
-  const hasPages = many && !freeScene && view !== 'agents', bar = hasPages ? 46 : 0
+  const hasPages = many && !freeScene && !['agents', 'atlas', 'decisions'].includes(view), bar = hasPages ? 46 : 0
   const hasStrip = presenting || !!replay || (freeScene && steps.length > 1)
   const inset: Inset = {
     left: caption && !narrow ? 430 : 36, right: (notes.length && !narrow ? 340 : 36) + (!scene && !presenting && selected && !narrow ? 380 : 0),
@@ -233,10 +236,14 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
     if (i >= 0) turn(home!.id, () => live.current.goStop(i))
   }, [follow, liveNode, presenting])
 
+  const views: ViewId[] = ['overview', 'presentation', ...(many ? ['atlas' as const] : []), ...(whole?.views ?? []), ...(whole && choicesOf(whole).length ? ['decisions' as const] : [])]
+  // A page with nothing left to show is left.
+  useEffect(() => { if (view === 'atlas' && !many) change('overview') }, [view, many])
   const press = useRef((_: KeyboardEvent) => {})
   press.current = e => {
     const typing = (e.composedPath()[0] as HTMLElement).matches?.('input:not([type=range]), textarea, select')
     if (e.key === 'Escape') { if (typing) (document.activeElement as HTMLElement)?.blur(); else if (shelf) setShelf(false); else if (stack.length && freeScene) back(); else if (replay) setReplay(undefined); else if (arranging) setArranging(false); else if (selected) setSelected(undefined); else if (presenting) change('overview'); return }
+    if ((e.ctrlKey || e.metaKey) && e.key === 'f') { e.preventDefault(); setFinding(true); return }
     if (!typing && (e.ctrlKey || e.metaKey) && e.key === 'z') { act({ type: 'undo' }); return }
     if (typing || e.ctrlKey || e.metaKey || e.altKey) return
     if (replay && ['ArrowRight', 'ArrowLeft'].includes(e.key) && !e.shiftKey) { e.preventDefault(); setReplay({ ...replay, playing: false, i: Math.max(-1, Math.min(beats.length - 1, replay.i + (e.key === 'ArrowRight' ? 1 : -1))) }); return }
@@ -244,8 +251,8 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
     if (e.shiftKey && many && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); turn(pages[at + (e.key === 'ArrowRight' ? 1 : -1)]?.id); return }
     if (['ArrowRight', 'PageDown', 'ArrowLeft', 'PageUp'].includes(e.key) && (freeScene || presenting)) { e.preventDefault(); setPlaying(false); setFollow(false); move(e.key === 'ArrowRight' || e.key === 'PageDown' ? 1 : -1) }
     else if (e.key === 'f' || e.key === '0') fit()
-    else if (e.key === '1') change('overview')
-    else if (e.key === '2') change('presentation')
+    else if (e.key === '/') { e.preventDefault(); setFinding(true) }
+    else if (/^[1-6]$/.test(e.key) && views[Number(e.key) - 1]) change(views[Number(e.key) - 1]!)
     else if (e.key === '+' || e.key === '=') cam.zoomAt(innerWidth / 2, innerHeight / 2, 1.2)
     else if (e.key === '-') cam.zoomAt(innerWidth / 2, innerHeight / 2, 1 / 1.2)
   }
@@ -265,7 +272,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
   const { look } = whole, progress = progressOf(whole), full = size.h >= screen.height - 2
   const node = board.nodes.find(n => n.id === selected)
   const stripItems: StripItem[] = freeScene ? steps.map((s, i) => ({ id: String(i), title: s.title })) : story.map(s => { const n = board.nodes.find(x => x.id === s.node); return { id: s.id, title: s.title, chapter: s.chapter, color: board.tracks.find(x => x.id === n?.track)?.color, state: n?.state } })
-  const views: ViewId[] = ['overview', 'presentation', ...board.views]
+  const inSight = narrow ? 2 : 5, tabs = views.slice(0, inSight), folded = views.slice(inSight)
   const pickedPart = scene && (scene.kind === 'map' || scene.kind === 'flow') ? scene.parts.find(p => p.id === picked) : undefined
 
   if (stage.mini && !only) {
@@ -289,14 +296,18 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
         <Backdrop layers={look.backdrop} cam={cam} progress={progress} />
         {(view === 'overview' || presenting) && <World key={page?.id} from={turned.current.way} board={shown} fresh={fresh} doubts={doubts} {...(arranging ? { onPlace: (id: string, to: { col: number; row: number }) => act({ type: 'edit', edit: { do: 'place', node: id, at: to } }), onNoRoom: () => setToast({ text: t.noRoom, n: Date.now() }) } : {})} cam={cam} selected={selected} highlight={presenting && current?.node && !scene ? [current.node, ...(current.frame ?? [])] : highlight} fade={!!scene} onSelect={id => { if (presenting) { const i = story.findIndex(s => s.node === id); if (i >= 0) goStop(i) } else select(id) }} onOpen={(id, from) => { const n = board.nodes.find(x => x.id === id); if (n?.scene) open({ scene: n.scene, from }) }} />}
         {view === 'timeline' && <TimelineView board={board} onSelect={select} />}
+        {view === 'atlas' && <Atlas pages={pages} current={page?.id} onGo={id => { if (id === page?.id) change('overview'); else { turn(id, () => undefined); setView('overview') } }} />}
+        {view === 'decisions' && <Decisions board={whole} onSelect={select} />}
         {view === 'agents' && <AgentsView board={whole} onSelect={select} />}
         {top && scene && <SceneStage key={`${stack.length}-${top.scene}`} board={board} opened={top} index={index} inset={inset} picked={picked} onPick={id => setPicked(id === picked ? undefined : id)} onOpen={o => open(o, true)} {...(onProblem ? { onProblem } : {})} />}
 
         <header className="titlebar">
           <button className="skybutton" onClick={() => setShelf(true)} aria-label={t.boards} title={t.boards}><Icon name="shelf" /></button>
           <b className="boardname">{board.title}</b>
-          <div className="views" role="tablist">{views.map(v => <button key={v} role="tab" aria-selected={v === view} onClick={() => change(v)}>{t[v as 'overview']}</button>)}</div>
+          <div className="views" role="tablist">{tabs.map(v => <button key={v} role="tab" aria-selected={v === view} onClick={() => change(v)}>{t[v as 'overview']}</button>)}
+            {folded.length > 0 && <Menu label={t.moreViews} text={folded.includes(view) ? t[view as 'overview'] : t.moreViews} pressed={folded.includes(view)}>{close => folded.map(v => <button key={v} className="menuitem" aria-current={v === view || undefined} onClick={() => { close(); change(v) }}>{t[v as 'overview']}</button>)}</Menu>}</div>
           <span className="tools">
+            <button className="skybutton" onClick={() => setFinding(true)} title={`${t.find} (Ctrl+F)`} aria-label={t.find}><Icon name="find" /></button>
             <button className="skybutton" aria-pressed={stage.hold} onClick={() => act({ type: 'hold', on: !stage.hold })} title={stage.hold ? t.holdOn : t.hold} aria-label={t.hold}><Icon name="still" /></button>
             <button className="skybutton" onClick={() => act({ type: 'mini', on: true })} title={t.mini} aria-label={t.mini}><Icon name="mini" /></button>
             <button className="skybutton" onClick={() => act({ type: 'fullscreen', on: !full })} title={t.full} aria-label={t.full}><Icon name="full" /></button>
@@ -329,6 +340,7 @@ export function App({ snap, only, onProblem }: { snap: Snapshot; only?: { scene?
         </>}
         {!board.nodes.length && <div className="hello"><h1>{t.emptyTitle}</h1><p>{t.emptyText}</p></div>}
         {stage.panels.map(p => <section key={p.id} className={`panel agentpanel ${p.side}`} style={p.size ? { [p.side === 'bottom' ? 'height' : 'width']: p.size } : undefined}><h2>{p.title}</h2><Sealed src={`diorama://scene/${board.id}/p/${p.id}?v=${p.html.length}`} title={p.title} /></section>)}
+        {finding && <Find board={whole} pages={pages} onSelect={select} onClose={() => setFinding(false)} />}
         {shelf && <Shelf items={snap.shelf} current={board.id} onClose={() => setShelf(false)} />}
         {toast && <div className="toast panel" key={toast.n} role="status"><span>{toast.text}</span>{toast.undo && <button className="textbutton" onClick={() => { act({ type: 'undo' }); setToast(undefined) }}>{t.undo}</button>}</div>}
         {!only && <Asks board={whole} />}

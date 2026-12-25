@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { fits } from '../../shared/edit'
 import { COL, ROW, layoutNodes, looseOf, route, rowOf, thread, way, type Point, type Site } from '../../shared/layout'
-import type { Board, BoardNode } from '../../shared/types'
+import type { Board, BoardEdge, BoardNode } from '../../shared/types'
 import { steer, type Box, type Camera } from '../camera'
 import { Icon, STATE_ICON, type IconName } from '../ui/icons'
 import { useWords } from '../strings'
@@ -27,6 +27,20 @@ function Picture({ node, svg, still }: { node: BoardNode; svg: string; still: bo
       <span className="badge">{node.state === 'working' && !still && <i className="breath" />}<Icon name={node.state === 'planned' ? TYPE_ICON[node.type] ?? 'dot' : STATE_ICON[node.state]} size={16} /></span>
     </span>
   )
+}
+
+export function linesOf(board: Board, places: Map<string, Point>): (BoardEdge & { d: string })[] {
+  const { look } = board
+  const title = (n: BoardNode) => (n.title.length > 18 ? 2 : 1)
+  const all = board.nodes.map(n => [n.id, { ...places.get(n.id)!, picture: !!n.picture, big: n.type === 'milestone', lines: title(n) }] as const)
+  const drawings = board.nodes.some(n => n.picture)
+  const sites = new Map<string, Site>(all)
+  return board.edges.flatMap(e => {
+    const a = sites.get(e.from), b = sites.get(e.to)
+    if (!a || !b) return []
+    const others = all.filter(([id]) => id !== e.from && id !== e.to).map(([, p]) => p)
+    return [{ ...e, d: look.edge === 'transit' && !drawings ? route(a, b, others) : look.edge === 'thread' ? thread(a, b) : way(a, b, others, look.edge === 'transit' ? 'rails' : look.edge).d }]
+  })
 }
 
 /** The mark of a node: its outline says what it is, its ring and icon say how it stands. */
@@ -99,19 +113,7 @@ export function World({ board, cam, from = 0, selected, highlight, fresh = NOBOD
   }
   const color = (track?: string) => board.tracks.find(x => x.id === track)?.color ?? look.palette.accent
   const byId = new Map(board.nodes.map(n => [n.id, n]))
-  const lines = useMemo(() => {
-    const title = (n: BoardNode) => (n.title.length > 18 ? 2 : 1)
-    const all = board.nodes.map(n => [n.id, { ...places.get(n.id)!, picture: !!n.picture, big: n.type === 'milestone', lines: title(n) }] as const)
-    const drawings = board.nodes.some(n => n.picture)
-    const sites = new Map<string, Site>(all)
-    return board.edges.flatMap(e => {
-      const a = sites.get(e.from), b = sites.get(e.to)
-      if (!a || !b) return []
-      const others = all.filter(([id]) => id !== e.from && id !== e.to).map(([, p]) => p)
-      return [{ ...e, d: look.edge === 'transit' && !drawings ? route(a, b, others) : look.edge === 'thread' ? thread(a, b) : way(a, b, others, look.edge === 'transit' ? 'rails' : look.edge).d }]
-    })
-  }, [board.nodes, board.edges, places, look.edge])
-
+  const lines = useMemo(() => linesOf(board, places), [board.nodes, board.edges, places, look.edge])
   useLayoutEffect(() => {
     const el = host.current!
     const draw = () => { world.current!.style.transform = cam.transform(); el.classList.toggle('far', cam.view.k < 0.5) }

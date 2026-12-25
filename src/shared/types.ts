@@ -4,7 +4,8 @@ export const STATES = ['planned', 'working', 'waiting', 'blocked', 'done', 'fail
 export type NodeState = (typeof STATES)[number]
 export const NODE_TYPES = ['step', 'milestone', 'decision', 'question', 'finding', 'output'] as const
 export type NodeType = (typeof NODE_TYPES)[number]
-export const VIEWS = ['overview', 'presentation', 'timeline', 'agents'] as const
+/** The atlas (all journeys) and the decisions are there by themselves, when there is something to show. */
+export const VIEWS = ['overview', 'presentation', 'atlas', 'timeline', 'agents', 'decisions'] as const
 export type ViewId = (typeof VIEWS)[number]
 
 export const FONTS = {
@@ -107,6 +108,8 @@ export interface BoardNode {
   /** When an agent last said anything about it. */
   saidAt?: number
   results?: Result[]
+  /** What this was chosen over, and why not. */
+  rejected?: { title: string; why?: string }[]
 }
 
 /** What a step produced. Pictures are copies kept beside the board; a file is only named, and shown in its folder. */
@@ -256,6 +259,8 @@ export interface Board {
   feedback: Feedback[]
   log: LogLine[]
   history?: Moment[]
+  /** Put away by the person: it is kept, out of sight. */
+  archived?: boolean
   session?: string
   live: boolean
   /** Whether the agent is working (a turn runs) right now. */
@@ -276,7 +281,7 @@ export interface Stage {
   mini: boolean
 }
 
-export interface ShelfItem { id: string; title: string; live: boolean; progress: number; updatedAt: number; isExample?: boolean; colors: string[] }
+export interface ShelfItem { id: string; title: string; live: boolean; progress: number; updatedAt: number; isExample?: boolean; archived?: boolean; /** Something waits for the person. */ needsYou?: boolean; colors: string[] }
 
 /** What the renderer is told to do once (camera moves, view changes). */
 export type StageCommand =
@@ -295,6 +300,7 @@ export type UserAction =
   | { type: 'feedback'; kind: FeedbackKind; on?: string; text: string; ask?: string }
   | { type: 'send-queued' }
   | { type: 'open-board'; id: string }
+  | { type: 'shelf'; id: string; do: 'rename' | 'archive' | 'restore' | 'delete'; title?: string }
   | { type: 'hold'; on: boolean }
   | { type: 'mini'; on: boolean }
   | { type: 'fullscreen'; on: boolean }

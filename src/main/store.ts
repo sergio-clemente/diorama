@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import type { Board, ShelfItem } from '../shared/types'
@@ -54,15 +54,19 @@ export function flushBoards(): void {
   dirty.clear()
   if (seenDirty) { seenDirty = false; writeJson(SEEN, Object.fromEntries([...seen].filter(([id]) => boards.has(id)))) }
 }
-export function dropBoard(id: string): void {
+/** Takes a board away for good. `bin` puts its file in the system's recycle bin. */
+export async function dropBoard(id: string, bin: (file: string) => Promise<void>): Promise<void> {
+  if (!safe(id) || boards.get(id)?.isExample) return
+  flushBoards()
+  const file = path.join(BOARDS, `${id}.json`)
+  if (existsSync(file)) await bin(file)
   boards.delete(id); dirty.delete(id)
-  if (safe(id)) rmSync(path.join(BOARDS, `${id}.json`), { force: true })
 }
 export function shelf(): ShelfItem[] {
   return [...boards.values()]
     .sort((a, b) => Number(b.live) - Number(a.live) || Number(a.isExample ?? false) - Number(b.isExample ?? false) || b.updatedAt - a.updatedAt)
     .map(b => {
       const sky = b.look.backdrop.find(l => l.kind === 'sky')
-      return { id: b.id, title: b.title, live: b.live, progress: progressOf(b), updatedAt: b.updatedAt, ...(b.isExample ? { isExample: true } : {}), colors: [...(sky?.kind === 'sky' ? sky.colors : [b.look.palette.surface]).slice(0, 3), ...b.tracks.slice(0, 4).map(t => t.color)] }
+      return { id: b.id, title: b.title, live: b.live, progress: progressOf(b), updatedAt: b.updatedAt, ...(b.isExample ? { isExample: true } : {}), ...(b.archived ? { archived: true } : {}), ...(!b.isExample && (b.nodes.some(n => n.state === 'waiting' && !b.asks.some(a => a.node === n.id && a.answer !== undefined)) || b.asks.some(a => a.answer === undefined)) ? { needsYou: true } : {}), colors: [...(sky?.kind === 'sky' ? sky.colors : [b.look.palette.surface]).slice(0, 3), ...b.tracks.slice(0, 4).map(t => t.color)] }
     })
 }

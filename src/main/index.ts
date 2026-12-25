@@ -1,5 +1,5 @@
-import { BrowserWindow, app, ipcMain, net, powerMonitor, protocol } from 'electron'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { BrowserWindow, app, ipcMain, net, powerMonitor, protocol, shell } from 'electron'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEFAULT_LOOK, applyBoard, applyEvent, applyScene, applyUpdate, isUrgent, newBoard, newId, wordsFor, type SessionEvent } from '../shared/model'
@@ -7,9 +7,9 @@ import { QUIET, doubtsOf, wordsForDoubts } from '../shared/doubts'
 import { applyEdit, type Edited } from '../shared/edit'
 import { newsSince, remembering } from '../shared/history'
 import { pagesOf, type Page } from '../shared/journeys'
-import { FONTS, type Ask, type Board, type Feedback, type FontKey, type Issue, type Look, type Snapshot, type Stage, type StageCommand, type UserAction, type ViewId } from '../shared/types'
-import { introduce, register } from './identity'
-import { HOME, flushBoards, getBoard, loadBoards, look as lookedAt, putBoard, seenAt, shelf, readJson, writeJson } from './store'
+import { FONTS, type Ask, type Board, type Edit, type Feedback, type FontKey, type Issue, type Look, type Snapshot, type Stage, type StageCommand, type UserAction, type ViewId } from '../shared/types'
+import { introduce, isTest, register } from './identity'
+import { HOME, dropBoard, flushBoards, getBoard, loadBoards, look as lookedAt, putBoard, seenAt, shelf, readJson, writeJson } from './store'
 import { startServer, tell, type Reply } from './server'
 import { ORIGIN, emptyStage, guard, isInUse, noteActive, notify, openWindow, paint, prefs, restoreWindow, sealSession, setMini, shapeWindow, theWindow, windowState, type WindowState } from './window'
 
@@ -105,18 +105,32 @@ function deliver(b: Board, items: Feedback[], now: boolean): Board {
   const ids = new Set(items.map(f => f.id))
   return ok ? { ...b, feedback: b.feedback.map(f => (ids.has(f.id) ? { ...f, state: 'sent' as const } : f)) } : b
 }
+function editBoard(b: Board | undefined, e: Edit): void {
+  const r = b && !b.isExample ? applyEdit(b, e, Date.now()) : null
+  if (!r) return push()
+  undo.push({ edited: r })
+  save({ ...r.board, feedback: tellEdit(r.board.feedback, r.on, r.said) })
+  if (e.do === 'board-title' && b!.id === current) paint(r.board)
+  command({ do: 'toast', text: strings() === 'pt' ? 'Alterado' : 'Changed', undo: true })
+}
+/** Off a board that is no longer on the shelf, to the next one. */
+function leave(id: string): void { if (current === id) { const next = shelf().find(s => !s.archived)?.id; if (next) return show(next); current = undefined } push() }
 function act(a: UserAction): void {
   noteActive()
   const b = getBoard(current)
   switch (a.type) {
     case 'active': return backAt(b)
-    case 'edit': {
-      const r = b && !b.isExample ? applyEdit(b, a.edit, Date.now()) : null
-      if (!r) return push()
-      undo.push({ edited: r })
-      save({ ...r.board, feedback: tellEdit(r.board.feedback, r.on, r.said) })
-      if (a.edit.do === 'board-title') paint(r.board)
-      return command({ do: 'toast', text: strings() === 'pt' ? 'Alterado' : 'Changed', undo: true })
+    case 'edit': return editBoard(b, a.edit)
+    case 'shelf': {
+      const it = getBoard(a.id)
+      if (!it || it.isExample) return
+      if (a.do === 'rename') return editBoard(it, { do: 'board-title', title: a.title ?? '' })
+      if (a.do === 'restore') { const { archived: _gone, ...rest } = it; return save(rest) }
+      if (a.do === 'archive') { save({ ...it, archived: true }); return leave(a.id) }
+      // A board an agent draws on would only come back.
+      if (it.live) return command({ do: 'toast', text: strings() === 'pt' ? 'Este quadro está em uso; arquive-o' : 'This board is in use. Put it away instead' })
+      void dropBoard(a.id, isTest ? async f => rmSync(f) : f => shell.trashItem(f)).then(() => leave(a.id), () => command({ do: 'toast', text: strings() === 'pt' ? 'Não foi possível excluir' : 'It could not be deleted' }))
+      return
     }
     case 'open-board': if (getBoard(a.id)) show(a.id); return
     case 'hold': stage = { ...stage, hold: a.on }; return push()
@@ -243,6 +257,8 @@ function boardFor(session: string): Board | undefined {
 }
 function boardOf(session: string, title?: string): Board {
   const known = boardFor(session)
+  // Work goes on, so it is on the shelf again.
+  if (known?.archived) { const { archived: _gone, ...rest } = known; putBoard(rest); return rest }
   if (known) return known
   const b = { ...newBoard(title || 'New board', Date.now()), session }
   bySession.set(session, b.id)
@@ -399,7 +415,7 @@ else {
     ipcMain.on('act', (e, a: UserAction) => { if (e.sender === theWindow()?.webContents) act(a) })
     const stop = await startServer(handlers)
     app.on('will-quit', () => { flushBoards(); stop() })
-    const first = process.env.DIORAMA_BOARD ?? shelf()[0]?.id
+    const first = process.env.DIORAMA_BOARD ?? shelf().find(s => !s.archived)?.id
     if (first) current = first
     if (!process.argv.includes('--quiet')) open(true)
   })

@@ -3,7 +3,7 @@ import { progressOf } from '../../shared/model'
 import type { Board, BoardNode, Feedback, FeedbackKind, Note, ShelfItem } from '../../shared/types'
 import { act } from '../bridge'
 import { useWords } from '../strings'
-import { Title } from './Editable'
+import { NameField, Title } from './Editable'
 import { Icon, STATE_ICON } from './icons'
 import type { Page } from '../../shared/journeys'
 
@@ -86,20 +86,35 @@ export function Progress({ board, doubts, onSelect }: { board: Board; doubts: Re
   )
 }
 
+function Ticket({ b, current, onOpen }: { b: ShelfItem; current: boolean; onOpen: () => void }) {
+  const t = useWords(), [mode, setMode] = useState<'name' | 'delete'>()
+  const send = (what: 'archive' | 'restore' | 'delete') => { setMode(undefined); act({ type: 'shelf', id: b.id, do: what }) }
+  if (mode === 'delete') return <li className="ticketrow asking"><p><b>{b.title}</b>{t.removeAsk}</p><div className="acts"><button className="button main" autoFocus onClick={() => send('delete')}>{t.remove}</button><button className="button" onClick={() => setMode(undefined)}>{t.cancel}</button></div></li>
+  const swatch = <span className="swatch" style={{ background: `linear-gradient(180deg, ${[...b.colors.slice(0, 3), b.colors[0]].slice(0, 3).join(', ')})` }}>{b.colors.slice(3).map((c, i) => <i key={i} style={{ background: c }} />)}</span>
+  if (mode === 'name') return <li className="ticketrow"><div className="ticket">{swatch}<NameField value={b.title} max={90} label={t.rename} onSave={title => act({ type: 'shelf', id: b.id, do: 'rename', title })} onDone={() => setMode(undefined)} /></div></li>
+  return (
+    <li className="ticketrow">
+      <button className="ticket" aria-current={current} onClick={onOpen}>{swatch}<span><b>{b.title}</b><small>{b.isExample ? t.example : b.needsYou ? t.needsYou : b.live ? t.live : t.notLive}, {Math.round(b.progress * 100)}%</small></span></button>
+      {!b.isExample && <span className="ticketacts">
+        <button className="iconbutton small" onClick={() => setMode('name')} aria-label={`${t.rename}: ${b.title}`} title={t.rename}><Icon name="pen" size={16} /></button>
+        <button className="iconbutton small" onClick={() => send(b.archived ? 'restore' : 'archive')} aria-label={`${b.archived ? t.takeOut : t.putAway}: ${b.title}`} title={b.archived ? t.takeOut : t.putAway}><Icon name="away" size={16} /></button>
+        {!b.live && <button className="iconbutton small" onClick={() => setMode('delete')} aria-label={`${t.remove}: ${b.title}`} title={t.remove}><Icon name="bin" size={16} /></button>}
+      </span>}
+    </li>
+  )
+}
 export function Shelf({ items, current, onClose }: { items: ShelfItem[]; current?: string | undefined; onClose: () => void }) {
-  const t = useWords(), ref = useRef<HTMLElement>(null)
+  const t = useWords(), ref = useRef<HTMLElement>(null), [away, setAway] = useState(false)
   useEffect(() => ref.current?.querySelector<HTMLElement>('[aria-current="true"], button')?.focus(), [])
+  const kept = items.filter(b => !b.archived), put = items.filter(b => b.archived)
+  const row = (b: ShelfItem) => <Ticket key={b.id} b={b} current={b.id === current} onOpen={() => { act({ type: 'open-board', id: b.id }); onClose() }} />
   return (
     <div className="scrim" onClick={onClose}>
       <aside ref={ref} className="shelf panel" data-scroll onClick={e => e.stopPropagation()} aria-label={t.boards}>
         <h2>{t.boards}</h2>
         {!items.length && <p className="quiet">{t.noBoardsText}</p>}
-        {items.map(b => (
-          <button key={b.id} className="ticket" aria-current={b.id === current} onClick={() => { act({ type: 'open-board', id: b.id }); onClose() }}>
-            <span className="swatch" style={{ background: `linear-gradient(180deg, ${[...b.colors.slice(0, 3), b.colors[0]].slice(0, 3).join(', ')})` }}>{b.colors.slice(3).map((c, i) => <i key={i} style={{ background: c }} />)}</span>
-            <span><b>{b.title}</b><small>{b.isExample ? t.example : b.live ? t.live : t.notLive}, {Math.round(b.progress * 100)}%</small></span>
-          </button>
-        ))}
+        <ul>{kept.map(row)}</ul>
+        {put.length > 0 && <><button className="textbutton" aria-expanded={away} onClick={() => setAway(!away)}>{t.awayBoards(put.length)}<Icon name="down" size={14} /></button>{away && <ul>{put.map(row)}</ul>}</>}
       </aside>
     </div>
   )

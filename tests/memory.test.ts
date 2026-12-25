@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { choicesOf, findSteps } from '../src/shared/decisions'
 import { QUIET, doubtsOf, wordsForDoubts } from '../src/shared/doubts'
 import { applyEdit } from '../src/shared/edit'
 import { beatsOf, boardAt, newsSince, remembering } from '../src/shared/history'
@@ -92,4 +93,21 @@ it('puts loose steps together under the journey', () => {
   expect([...looseOf(b)].sort()).toEqual(['x', 'y', 'z'])
   expect(['x', 'z', 'y'].map(id => cells.get(id))).toEqual([{ col: 0, row: 4.5 }, { col: 1, row: 4.5 }, { col: 2, row: 4.5 }])
   expect(cells.get('set')).toEqual({ col: 2, row: 3 })
+})
+
+describe('looking things up', () => {
+  const b = applyBoard(plan(), { tracks: [{ id: 'c', title: 'Cozinha', color: '#112233' }], nodes: [{ id: 's0', title: 'Fazer pão', track: 'c' }, { id: 's1', title: 'Oven', text: 'For the pao' }, { id: 'pick', title: 'Gas oven', type: 'decision', state: 'done', text: 'It heats fast.', rejected: [{ title: 'Wood oven', why: 'Too slow.' }, 'Microwave'] }], notes: [{ on: 'pick', kind: 'why', text: 'Bread needs steam.' }] }, 9).board
+  it('finds steps whatever the accents, titles first', () => {
+    expect(findSteps(b, 'pao').map(n => n.id)).toEqual(['s0', 's1'])
+    expect(findSteps(b, 'COZINHA').map(n => n.id)).toEqual(['s0'])
+    expect(findSteps(b, 'oven').map(n => n.id)).toEqual(['s1', 'pick'])
+    expect(findSteps(b, '  ')).toEqual([]); expect(findSteps(b, 'zebra')).toEqual([])
+  })
+  it('gathers choices, with what was not chosen', () => {
+    const asked: Board = { ...b, asks: [{ id: 'q', kind: 'question', text: 'Which flour?', options: ['Rye', 'Wheat'], answer: 'Rye', at: 5 }, { id: 'a', kind: 'approval', text: 'Start?', options: [], answer: 'Yes', at: 6 }, { id: 'o', kind: 'question', text: 'Salt?', options: [], at: 7 }] }
+    expect(choicesOf(asked).map(c => [c.title, c.asked, c.why, c.rejected])).toEqual([
+      ['Rye', 'Which flour?', [], [{ title: 'Wheat' }]],
+      ['Gas oven', undefined, ['Bread needs steam.'], [{ title: 'Wood oven', why: 'Too slow.' }, { title: 'Microwave' }]],
+    ])
+  })
 })
